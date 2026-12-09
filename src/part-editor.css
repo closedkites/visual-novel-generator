@@ -1,0 +1,186 @@
+dialog.part-editor-modal {
+  width: min(1030px, calc(100vw - 2rem));
+  max-width: none;
+}
+
+.part-editor-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(270px, .9fr);
+  gap: 1rem;
+}
+
+.part-editor-view,
+.part-editor-panel { min-width: 0; }
+
+.part-editor-panel {
+  max-height: max(420px, min(66vh, 680px));
+  overflow: auto;
+  padding-right: .3rem;
+}
+
+.part-editor-viewport {
+  position: relative;
+  min-height: 360px;
+  height: clamp(360px, 53vh, 565px);
+  overflow: hidden;
+  border: 1px solid rgba(169, 185, 195, .3);
+  border-radius: .7rem;
+  background: #1e303b;
+}
+
+.part-editor-viewport canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+}
+
+.part-region-handles {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.part-region-handles[hidden],
+.part-region-handle[hidden] { display: none; }
+
+.part-region-handle {
+  position: absolute;
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  transform: translate(-50%, -50%);
+  border: 1px solid #c6faff;
+  border-radius: .35rem;
+  background: #173542;
+  color: #e1fcff;
+  font-size: .76rem;
+  font-weight: 700;
+  box-shadow: 0 1px 6px #071b25b3;
+  touch-action: none;
+  pointer-events: auto;
+  cursor: ew-resize;
+}
+
+.part-region-handle:hover, .part-region-handle:focus-visible {
+  background: #21556c;
+  outline: 2px solid #d1f8ff;
+  outline-offset: 2px;
+}
+
+.part-region-handle[data-part-region-handle="center"] {
+  border-radius: 50%;
+  color: #162934;
+  background: #b5fcff;
+  font-size: 1.05rem;
+  cursor: move;
+}
+
+.part-region-handle[data-part-region-handle="y"] { cursor: ns-resize; }
+.part-region-handle[data-part-region-handle="z"] { cursor: nwse-resize; }
+
+.part-pose-joint-marker {
+  position: absolute;
+  width: 18px;
+  height: 18px;
+  border: 2px solid #ccfcff;
+  border-radius: 50%;
+  background: #22718a92;
+  box-shadow: 0 0 0 3px #122d3fca;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+}
+
+.part-editor-modes {
+  display: flex;
+  gap: .45rem;
+  margin-bottom: .6rem;
+}
+
+.part-editor-modes [aria-pressed="true"] {
+  border-color: #81d8e2;
+  background: #2d5360;
+  color: #e0fdff;
+}
+
+.part-editor-fields[hidden],
+.part-editor-panel > div[hidden] { display: none; }
+
+.part-editor-viewbar,
+.part-editor-footer {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: .6rem;
+}
+
+.part-editor-viewbar { justify-content: space-between; }
+.part-editor-viewbar p { flex: 1 0 100%; margin: .4rem 0 0; }
+.part-editor-viewbar p,
+.part-editor-meta,
+.part-editor-status {
+  font-size: .83rem;
+  line-height: 1.5;
+  color: #afc0c8;
+}
+
+.part-editor-meta:empty,
+.part-editor-status:empty { display: none; }
+.part-editor-fields {
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+  border: 0;
+}
+
+.part-editor-axes {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .45rem;
+}
+
+.part-editor-axes select { min-width: 0; }
+.part-region-coordinates {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: .35rem;
+  margin: .6rem 0;
+}
+.part-region-coordinates[hidden] { display: none; }
+.part-region-coordinates input { min-width: 0; width: 100%; }
+.part-editor-slider {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 4.8rem;
+  align-items: end;
+  gap: .65rem;
+  margin: .6rem 0;
+}
+
+.part-editor-slider label {
+  display: grid;
+  gap: .3rem;
+  font-size: .84rem;
+}
+
+.part-editor-slider input { width: 100%; }
+.part-editor-slider input[type="range"] { accent-color: #efae68; }
+.part-editor-slider[hidden] { display: none; }
+.part-editor-footer { margin-top: .9rem; }
+.part-editor-history {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .45rem;
+  margin-right: auto;
+}
+.part-editor-viewport:focus-visible {
+  outline: 2px solid #81d8e2;
+  outline-offset: 2px;
+}
+
+@media (max-width: 720px) {
+  .part-editor-body { grid-template-columns: 1fr; }
+  .part-editor-panel { max-height: none; overflow: visible; }
+  .part-editor-viewport { min-height: 255px; height: 44vh; }
+}

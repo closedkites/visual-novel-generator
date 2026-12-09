@@ -1,0 +1,224 @@
+#sceneTask .scene-interaction {
+  --interaction-ink: #fff2dd;
+  --interaction-muted: #cabdad;
+  --interaction-border: #7e7468;
+  --interaction-panel: #252a2c;
+  --interaction-hover: #44423a;
+  --interaction-track: #424643;
+  --interaction-accent: #f0b372;
+  display: grid;
+  gap: 9px;
+  color: var(--interaction-ink);
+}
+
+#playHud:has(.scene-interaction) {
+  max-height: min(42dvh, 360px);
+}
+#playHud:has(.scene-interaction-notice) #message {
+  display: none;
+}
+
+.summerActivity #sceneTask .scene-interaction {
+  --interaction-ink: #493229;
+  --interaction-muted: #654b3c;
+  --interaction-border: #aa8e77;
+  --interaction-panel: #fff7e9;
+  --interaction-hover: #f3dcc1;
+  --interaction-track: #dfceb7;
+  --interaction-accent: #ad513d;
+}
+
+#sceneTask .scene-interaction-prompt {
+  margin: 0;
+  color: var(--interaction-ink);
+  font-size: clamp(15px, 2vw, 20px);
+  line-height: 1.3;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+#sceneTask .scene-interaction-speaker,
+#sceneTask .scene-interaction-clue,
+#sceneTask .scene-interaction-notice,
+#sceneTask .scene-interaction-count {
+  margin: 0;
+  color: var(--interaction-muted);
+  line-height: 1.35;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+#sceneTask .scene-interaction-speaker {
+  font-size: 12px;
+  font-weight: 800;
+}
+#sceneTask .scene-interaction-notice {
+  color: var(--interaction-ink);
+}
+#sceneTask .scene-interaction-count {
+  font-weight: 750;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+#sceneTask .scene-interaction-choices {
+  display: flex;
+  align-items: stretch;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+#sceneTask .scene-interaction-choice,
+#sceneTask .scene-interaction-primary,
+#sceneTask .scene-interaction-round {
+  border: 1px solid var(--interaction-border);
+  border-radius: 5px;
+  min-height: 39px;
+  padding: 7px 10px;
+  color: var(--interaction-ink);
+  background: var(--interaction-panel);
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+#sceneTask .scene-interaction-choice:hover:not(:disabled),
+#sceneTask .scene-interaction-round:hover:not(:disabled) {
+  background: var(--interaction-hover);
+}
+
+#sceneTask .scene-interaction-primary {
+  border-color: #f2b979;
+  color: #291d13;
+  background: #ecae72;
+}
+
+#sceneTask .scene-interaction-primary:hover:not(:disabled) {
+  background: #ffc990;
+}
+
+#sceneTask .scene-interaction button:focus-visible {
+  outline: 2px solid var(--interaction-accent);
+  outline-offset: 2px;
+}
+
+#sceneTask .scene-interaction-rounds {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: clamp(5px, 1.1vw, 12px);
+  width: min(100%, 350px);
+  padding: 2px;
+}
+
+#sceneTask .scene-interaction-round {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: center;
+  justify-self: start;
+  gap: 1px;
+  width: 100%;
+  max-width: 53px;
+  min-height: 0;
+  aspect-ratio: 1;
+  padding: 2px;
+  border-radius: 50%;
+  font-size: 15px;
+}
+
+#sceneTask .scene-interaction-round[aria-pressed="true"] {
+  border: 2px solid var(--interaction-accent);
+  box-shadow: inset 0 0 0 2px var(--interaction-track);
+  background: var(--interaction-hover);
+}
+
+#sceneTask .scene-interaction-round[data-text-badge] {
+  font-size: 11px;
+}
+
+#sceneTask .scene-interaction-round[data-completed="true"]::after {
+  content: "✓";
+  position: absolute;
+  right: -2px;
+  top: -2px;
+  display: grid;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--interaction-border);
+  border-radius: 50%;
+  color: var(--interaction-ink);
+  background: var(--interaction-hover);
+  font-size: 10px;
+}
+
+#sceneTask .scene-interaction-image {
+  width: 27px;
+  height: 27px;
+  border-radius: 4px;
+  object-fit: contain;
+}
+
+#sceneTask .scene-interaction-round .scene-interaction-image {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+}
+
+#sceneTask .scene-interaction-round .scene-interaction-icon {
+  font-size: 13px;
+}
+
+#sceneTask .scene-interaction-round-detail {
+  display: grid;
+  gap: 3px;
+}
+
+#sceneTask .scene-interaction-meter {
+  display: grid;
+  width: min(100%, 420px);
+  gap: 4px;
+  color: var(--interaction-muted);
+  font-size: 12px;
+}
+
+#sceneTask .scene-interaction-meter-label {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+}
+#sceneTask .scene-interaction-bar {
+  width: 100%;
+  height: 5px;
+  border: 0;
+  border-radius: 4px;
+  appearance: none;
+  color: var(--interaction-accent);
+  background: var(--interaction-track);
+}
+
+#sceneTask .scene-interaction-bar::-moz-progress-bar {
+  border-radius: 4px;
+  background: currentColor;
+}
+#sceneTask .scene-interaction-bar::-webkit-progress-bar {
+  border-radius: 4px;
+  background: var(--interaction-track);
+}
+#sceneTask .scene-interaction-bar::-webkit-progress-value {
+  border-radius: 4px;
+  background: currentColor;
+}
+
+@media (max-width: 600px) {
+  #sceneTask .scene-interaction-choice,
+  #sceneTask .scene-interaction-primary {
+    min-height: 42px;
+  }
+  #sceneTask .scene-interaction-round {
+    min-width: min(100%, 43px);
+  }
+}

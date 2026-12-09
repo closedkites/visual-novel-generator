@@ -1,0 +1,321 @@
+/* Asset editor */
+dialog.assetEditor {
+  width: min(1320px, 96vw);
+  height: min(860px, 92vh);
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+dialog.assetEditor:not([open]) {
+  display: none;
+}
+.aeHead,
+.aeFoot {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 16px;
+  border-bottom: 1px solid var(--line);
+}
+.aeFoot {
+  border-top: 1px solid var(--line);
+  border-bottom: 0;
+}
+.aeHead small {
+  color: var(--orange);
+  font-size: 11px;
+  letter-spacing: 0.08em;
+}
+.aeHead h2 {
+  margin: 0;
+  font-size: 18px;
+}
+.aeStatus {
+  margin-left: auto;
+  color: var(--muted);
+  font-size: 13px;
+}
+.aeDirty {
+  color: var(--gold);
+  font-size: 13px;
+}
+.aeBody {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 370px;
+}
+.aeView {
+  position: relative;
+  min-height: 0;
+  background: #1b2126;
+}
+.aeView canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+.aeBar {
+  position: absolute;
+  top: 10px;
+  left: 10px;
+  right: 10px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.aeBar button,
+.aeBar label,
+.aeBar select {
+  background: #242c32eb;
+  border: 1px solid #57606888;
+  border-radius: 6px;
+  padding: 4px 9px;
+  font-size: 13px;
+  color: var(--fg);
+}
+.aeBar select {
+  width: auto;
+  min-height: 0;
+}
+.aeBar label {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+}
+.aeBar input[type="checkbox"] {
+  width: auto;
+  min-height: 0;
+}
+.aeHint {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  bottom: 10px;
+  margin: 0;
+  color: #dfe5e8;
+  font-size: 13px;
+  text-shadow: 0 1px 3px #000;
+  pointer-events: none;
+}
+.aeSide {
+  border-left: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+.aeTabs {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  padding: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.aeTabs button {
+  padding: 7px;
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+.aeTabs button.on {
+  background: #594538;
+  color: var(--gold);
+  border-color: var(--orange);
+}
+.aePanel {
+  overflow: auto;
+  padding: 4px 14px 14px;
+}
+.aeSec {
+  border-bottom: 1px solid var(--line);
+  padding: 10px 0 14px;
+  display: grid;
+  gap: 8px;
+}
+.aeSec h3 {
+  margin: 0;
+  font-size: 14px;
+}
+.aeSec .vnField {
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+.aeBig {
+  margin: 0;
+  font-size: 20px;
+  font-weight: 600;
+}
+.aeBig small {
+  font-size: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+.aeWarn,
+.aeOk {
+  margin: 0;
+  padding: 8px 10px;
+  border-radius: 6px;
+  font-size: 13px;
+  background: #3a2c22;
+  border: 1px solid #7a5638;
+  color: #f2d3b3;
+}
+.aeOk {
+  background: #1f3330;
+  border-color: #3c6e64;
+  color: #bfe8de;
+}
+.aeRow {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aeRow button,
+.aeSec > button {
+  padding: 7px 10px;
+  font-size: 13px;
+}
+.aeCheck {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-size: 13px;
+}
+.aeCheck input {
+  width: auto;
+  min-height: 0;
+}
+.aeSel {
+  margin: 0;
+  font-size: 13px;
+  color: var(--gold);
+}
+.aeMap {
+  display: grid;
+  gap: 4px;
+}
+.aeMap label {
+  display: grid;
+  grid-template-columns: 118px minmax(0, 1fr);
+  gap: 6px;
+  align-items: center;
+  font-size: 12px;
+}
+.aeMap select {
+  min-height: 28px;
+  font-size: 12px;
+  padding: 2px 4px;
+}
+.aeClips {
+  display: grid;
+  gap: 4px;
+}
+.aeClip {
+  display: grid;
+  grid-auto-flow: column;
+  grid-template-columns: 30px minmax(0, 1fr);
+  grid-auto-columns: 30px;
+  gap: 4px;
+  align-items: center;
+}
+.aeClip input[type="number"] {
+  width: 64px;
+}
+.aePoseName {
+  font-size: 12.5px;
+}
+.aeSeg {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.aeSeg button {
+  min-height: 30px;
+  border: 1px solid var(--line);
+}
+.aeSeg button.on {
+  background: #594538;
+  color: var(--gold);
+  border-color: var(--orange);
+}
+.aePins {
+  font-size: 12px;
+  align-items: center;
+}
+.aeClip input {
+  min-height: 28px;
+}
+.aeClip .ic {
+  border: 1px solid var(--line);
+  height: 28px;
+}
+@media (max-width: 900px) {
+  .aeBody {
+    grid-template-columns: 1fr;
+    grid-template-rows: 55% 45%;
+  }
+  .aeSide {
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+}
+
+/* Pose section in the object inspector */
+#poseSection > button {
+  width: 100%;
+  margin: 4px 0 8px;
+  padding: 8px;
+}
+#poseSection .meta {
+  font-size: 12.5px;
+}
+.dotIk {
+  color: #58d6c4;
+}
+.pinList {
+  display: grid;
+  gap: 3px;
+  margin-bottom: 6px;
+}
+.pinRow {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  padding: 3px 6px;
+  border-radius: 5px;
+  background: #2a2420;
+  border-left: 2px solid #f08a3c;
+}
+.pinRow.off {
+  opacity: 0.55;
+  border-left-color: #5b636a;
+}
+.pinRow .ic {
+  padding: 2px 6px;
+}
+.cameraHint.posing {
+  color: #ffd2a8;
+}
+.assetMenu {
+  display: flex;
+  gap: 8px;
+}
+
+.aeMocapView {
+  width: 100%;
+  height: auto;
+  border-radius: 6px;
+  background: #11161a;
+  margin: 6px 0;
+}
+.aeRow .vnField {
+  flex: 1 1 110px;
+}

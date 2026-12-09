@@ -1,0 +1,774 @@
+#summerUI {
+  --summer-ink: #282722;
+  --summer-muted: #645a4e;
+  --summer-line: #c6b49c;
+  --summer-paper: #f6eedc;
+  --summer-light: #fff8ec;
+  --summer-accent: #a03d30;
+  --summer-inset: clamp(12px, 2.7cqw, 40px);
+  position: absolute;
+  inset: 0;
+  z-index: 6;
+  color: var(--summer-ink);
+  color-scheme: light;
+  font:
+    500 14px/1.42 system-ui,
+    sans-serif;
+}
+
+#summerUI[hidden] {
+  display: none;
+}
+#vnCanvas:has(#summerUI:not([hidden])) #vnLayer {
+  display: none;
+}
+
+#summerUI.summer-stage-pick {
+  pointer-events: none;
+}
+
+#summerUI.summer-stage-pick :is(.summer-top, .summer-location, .summer-play-panel, .summer-side) {
+  pointer-events: auto;
+}
+
+.summer-surface,
+.summer-cover,
+.summer-shell {
+  width: 100%;
+  height: 100%;
+}
+
+.summer-live {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  clip-path: inset(50%);
+  overflow: hidden;
+}
+
+#summerUI :focus-visible {
+  outline: 2px solid #914226;
+  outline-offset: 3px;
+}
+
+#summerUI .summer-top :focus-visible,
+#summerUI .summer-location :focus-visible {
+  outline-color: #ffe0ac;
+}
+
+.summer-sun {
+  position: relative;
+  display: inline-block;
+  width: 25px;
+  height: 25px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: #db7652;
+  overflow: hidden;
+}
+
+.summer-sun::after {
+  content: "";
+  position: absolute;
+  inset: 48% -5% 0;
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0 3px,
+    #292820 3px 4px
+  );
+}
+
+.summer-eyebrow {
+  font-size: 11px;
+  line-height: 1.25;
+  font-weight: 800;
+  letter-spacing: 0.145em;
+  text-transform: uppercase;
+}
+
+.summer-cover {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  padding: var(--summer-inset);
+  overflow: auto;
+  background:
+    linear-gradient(90deg, #211a18b8, #211a1830 65%, #211a181a),
+    linear-gradient(0deg, #211a1866, transparent 40%);
+}
+
+.summer-cover-card {
+  position: relative;
+  max-width: min(560px, 88cqw);
+  max-height: 100%;
+  margin: auto 0 auto clamp(0px, 3cqw, 45px);
+  padding: clamp(24px, 4cqw, 56px);
+  overflow: auto;
+  border: 1px solid #e7cdac;
+  border-radius: 9px;
+  background: linear-gradient(140deg, #fff8e9 0%, #f4e6cc 100%);
+  box-shadow: 0 16px 60px #1e150d55;
+  scrollbar-width: thin;
+}
+
+.summer-cover-sun {
+  width: 43px;
+  height: 43px;
+  background: #b54d3b;
+  margin: 0 0 22px;
+}
+.summer-cover-sun::after {
+  background: repeating-linear-gradient(
+    0deg,
+    transparent 0 5px,
+    #faefd8 5px 7px
+  );
+}
+.summer-cover-card .summer-eyebrow {
+  color: var(--summer-accent);
+}
+
+.summer-cover-title {
+  max-width: 11em;
+  margin: 8px 0 14px;
+  font:
+    500 clamp(36px, 6cqw, 76px)/1 Georgia,
+    "Times New Roman",
+    serif;
+  letter-spacing: -0.06em;
+  text-wrap: balance;
+}
+
+.summer-cover-description {
+  max-width: 44ch;
+  margin: 0;
+  color: #514237;
+  font-size: clamp(14px, 1.6cqw, 17px);
+  line-height: 1.65;
+  white-space: pre-line;
+}
+
+.summer-confirm {
+  margin: 16px 0 0;
+  color: var(--summer-accent);
+  font-weight: 700;
+}
+
+.summer-cover-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 24px;
+}
+
+#summerUI .summer-button {
+  min-height: 38px;
+  padding: 7px 12px;
+  border: 1px solid var(--summer-line);
+  border-radius: 5px;
+  color: var(--summer-ink);
+  background: transparent;
+  font-weight: 700;
+  line-height: 1.25;
+  white-space: normal;
+}
+
+#summerUI .summer-button:hover {
+  background: #dfcdb04f;
+}
+
+#summerUI .summer-primary {
+  border-color: var(--summer-accent);
+  color: #fff9eb;
+  background: var(--summer-accent);
+}
+
+#summerUI .summer-primary:hover {
+  border-color: #7d3026;
+  background: #7d3026;
+}
+#summerUI .summer-quiet {
+  border-color: transparent;
+  color: var(--summer-muted);
+}
+
+.summer-shell {
+  display: flex;
+  flex-direction: column;
+  background:
+    linear-gradient(180deg, #201a15a6 0, #22191330 20%, transparent 40%),
+    linear-gradient(0deg, #221a148f, transparent 43%);
+}
+
+.summer-top {
+  position: relative;
+  z-index: 2;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+  align-items: center;
+  gap: 8px 18px;
+  flex: 0 0 auto;
+  padding: 10px var(--summer-inset);
+  color: #fff6e6;
+  background: #292821ee;
+  border-bottom: 1px solid #fbe3bf40;
+}
+
+.summer-brand,
+.summer-clock,
+.summer-top-actions {
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+
+.summer-brand {
+  font:
+    700 clamp(14px, 1.8cqw, 23px)/1.15 Georgia,
+    "Times New Roman",
+    serif;
+}
+.summer-clock {
+  flex-wrap: wrap;
+  justify-content: center;
+  column-gap: 10px;
+}
+.summer-clock time {
+  color: #ead8bc;
+  font-size: 12px;
+  text-transform: capitalize;
+}
+.summer-clock strong {
+  font-size: 13px;
+  font-weight: 750;
+}
+.summer-top-actions {
+  justify-content: flex-end;
+}
+
+.summer-periods {
+  width: min(57px, 10cqw);
+  display: flex;
+  gap: 2px;
+}
+.summer-periods i {
+  height: 3px;
+  flex: 1;
+  border-radius: 2px;
+  background: #6e6050;
+}
+.summer-periods .summer-period-on {
+  background: #f3b576;
+}
+
+#summerUI .summer-top .summer-button {
+  color: #fff6e6;
+  border-color: #f8e4c253;
+  padding-inline: 12px;
+  font-size: 12px;
+}
+
+#summerUI .summer-top .summer-sound {
+  min-width: 34px;
+  padding-inline: 5px;
+  font-size: 16px;
+}
+#summerUI .summer-top .summer-sound[aria-pressed="true"] {
+  border-color: #e7af7b;
+  color: #ffe0b7;
+}
+
+#summerUI .summer-map-toggle {
+  display: none;
+}
+
+.summer-layout {
+  position: relative;
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(270px, 32%);
+  gap: var(--summer-inset);
+  padding: var(--summer-inset);
+}
+
+.summer-room-view {
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 24px;
+  min-width: 0;
+  min-height: 0;
+}
+
+.summer-location {
+  align-self: flex-start;
+  padding: 12px 16px 14px;
+  border: 1px solid #ffefd546;
+  border-radius: 6px;
+  color: #fff6e6;
+  background: #28231cd9;
+}
+
+.summer-location h2 {
+  margin: 3px 0 0;
+  font:
+    700 clamp(23px, 3.25cqw, 40px)/1.17 Georgia,
+    "Times New Roman",
+    serif;
+  letter-spacing: -0.032em;
+}
+
+.summer-location .summer-eyebrow {
+  color: #f6c694;
+}
+
+.summer-play-panel {
+  width: min(100%, 790px);
+  max-height: 60%;
+  overflow: auto;
+  padding: clamp(12px, 1.9cqw, 23px);
+  border: 1px solid #efddbb;
+  border-radius: 8px;
+  background: #fff6e6f5;
+  box-shadow: 0 12px 34px #1c170e3d;
+  scrollbar-width: thin;
+}
+
+.summer-door-panel {
+  width: min(100%, 530px);
+}
+
+.summer-person-tabs {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-top: 11px;
+}
+
+#summerUI .summer-person-tab {
+  min-height: 33px;
+  padding: 5px 9px;
+  border: 1px solid #d6c5ae;
+  border-radius: 4px;
+  color: #554639;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+#summerUI .summer-person-tab:hover {
+  background: #f4e7d2;
+}
+.summer-exchange-heading {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  margin: 0 0 8px;
+  font-size: 14px;
+  color: #603e2d;
+}
+
+.summer-exchange-context {
+  margin: 0 0 7px;
+  color: var(--summer-muted);
+}
+
+.summer-person-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  flex: 0 0 auto;
+  border-radius: 50%;
+  background: var(--person-color, #975b49);
+}
+
+.summer-narration {
+  margin: 0;
+  color: #3f3327;
+  font:
+    500 clamp(17px, 2.05cqw, 23px)/1.43 Georgia,
+    "Times New Roman",
+    serif;
+  white-space: pre-line;
+}
+
+.summer-affection-feedback {
+  width: fit-content;
+  margin: 9px 0 0;
+  padding: 4px 8px;
+  border: 1px solid #d4bdab;
+  border-radius: 4px;
+  color: #694233;
+  background: #f0e1cb;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+.summer-ending-feedback {
+  margin: 12px 0 0;
+  color: var(--summer-muted);
+}
+
+.summer-action-list {
+  display: flex;
+  align-items: stretch;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin: 12px 0 2px;
+}
+
+#summerUI .summer-action {
+  min-height: 38px;
+  flex: 1 1 170px;
+  justify-content: flex-start;
+  padding: 7px 10px;
+  border: 1px solid #cab79c;
+  border-radius: 5px;
+  color: #543127;
+  background: #fffaf1;
+  text-align: left;
+  font-size: 12px;
+  font-weight: 750;
+}
+
+#summerUI .summer-action:hover {
+  border-color: #a56a57;
+  background: #faeddb;
+}
+
+.summer-turn-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+  margin-top: 12px;
+}
+
+.summer-turn-actions .summer-icon {
+  font-size: 16px;
+}
+
+.summer-side {
+  align-self: start;
+  min-width: 0;
+  min-height: 0;
+  max-height: 100%;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid #efddbb;
+  border-radius: 8px;
+  background: var(--summer-paper);
+  box-shadow: 0 12px 34px #1c170e45;
+  scrollbar-width: thin;
+  scrollbar-color: #b4a185 #f2e7d4;
+}
+
+.summer-map-card {
+  padding: clamp(11px, 1.4cqw, 20px);
+}
+
+.summer-relationships,
+.summer-map-footer {
+  padding: 11px clamp(11px, 1.4cqw, 20px);
+  border-top: 1px solid #dacbb4;
+}
+
+.summer-map-footer .summer-turn-actions {
+  flex-wrap: wrap;
+  margin: 0;
+}
+
+.summer-side-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.summer-side h2 {
+  margin: 0 0 9px;
+  font:
+    700 clamp(18px, 1.8cqw, 23px)/1.2 Georgia,
+    "Times New Roman",
+    serif;
+  letter-spacing: -0.02em;
+}
+
+.summer-side-head h2 {
+  margin: 0;
+}
+.summer-floors {
+  display: flex;
+  gap: 3px;
+}
+
+#summerUI .summer-floor {
+  min-height: 34px;
+  width: auto;
+  padding: 5px 8px;
+  border: 1px solid #c9b8a0;
+  border-radius: 4px;
+  color: #675444;
+  font-size: 11px;
+  font-weight: 750;
+}
+
+#summerUI .summer-floor:hover {
+  background: #ecdac0;
+}
+#summerUI .summer-floor[aria-pressed="true"] {
+  border-color: #826752;
+  color: #fff9ed;
+  background: #655344;
+}
+
+.summer-plan {
+  position: relative;
+  height: clamp(136px, 24cqh, 225px);
+  isolation: isolate;
+  border: 1px solid #c8b59a;
+  border-radius: 5px;
+  background-color: #e9dcc5;
+  background-image:
+    linear-gradient(90deg, #8d795622 1px, transparent 1px),
+    linear-gradient(#8d795622 1px, transparent 1px);
+  background-size: 10px 10px;
+}
+
+.summer-plan::before {
+  content: "";
+  position: absolute;
+  inset: 3% 2% 3%;
+  border: 2px solid #826c4f7a;
+  border-radius: 2px;
+  pointer-events: none;
+}
+
+#summerUI .summer-room {
+  position: absolute;
+  flex-direction: column;
+  gap: 3px;
+  padding: 2px 3px;
+  border: 1px solid #bcaa8b;
+  border-top: 2px solid #8d7a5e;
+  border-radius: 2px;
+  color: #3e3429;
+  background: #fcf0da;
+  text-align: center;
+  font-size: clamp(10px, 1.2cqw, 13px);
+  font-weight: 750;
+  line-height: 1.15;
+}
+
+#summerUI .summer-room:hover {
+  border-color: #ac604c;
+  background: #f6dac0;
+}
+
+#summerUI .summer-room[aria-current] {
+  z-index: 1;
+  border: 2px solid #a64a38;
+  color: #71372b;
+  background: #f7d7bf;
+}
+
+.summer-pin {
+  position: absolute;
+  top: 3px;
+  left: 4px;
+  color: #a03d30;
+  font-size: 9px;
+}
+
+.summer-map-residents {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 2px 3px;
+}
+
+.summer-map-resident {
+  padding: 2px 4px;
+  border-radius: 3px;
+  background: #eee0c7;
+  color: #614737;
+  font-size: 9px;
+  line-height: 1;
+}
+
+.summer-map-away {
+  margin: 7px 0 0;
+  color: var(--summer-muted);
+  font-size: 11px;
+}
+
+.summer-affection {
+  display: grid;
+  grid-template-columns: 78px minmax(0, 1fr) 40px;
+  align-items: center;
+  gap: 7px;
+  min-height: 26px;
+  color: #493d30;
+  font-size: 11px;
+}
+
+.summer-affection-name { display: flex; align-items: center; gap: 5px; }
+.summer-affection-name .summer-portrait { width: 21px; height: 21px; }
+.summer-affection-score { text-align: right; font-variant-numeric: tabular-nums; }
+
+.summer-affection progress {
+  width: 100%;
+  height: 5px;
+  appearance: none;
+  border: 0;
+  border-radius: 5px;
+  color: var(--person-color, #975b49);
+  background: #dfd0b7;
+}
+
+.summer-affection progress::-webkit-progress-bar { background: #dfd0b7; border-radius: 5px; }
+.summer-affection progress::-webkit-progress-value { background: currentColor; border-radius: 5px; }
+.summer-affection progress::-moz-progress-bar { background: currentColor; border-radius: 5px; }
+.summer-portrait {
+  width: 24px;
+  height: 24px;
+  flex: 0 0 auto;
+  border: 2px solid var(--person-color, #975b49);
+  border-radius: 50%;
+  background: color-mix(in srgb, var(--person-color, #975b49) 18%, #fff5e2);
+  object-fit: cover;
+  object-position: 50% 32%;
+}
+
+@container (max-width: 700px) {
+  .summer-layout {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .summer-side {
+    display: none;
+  }
+  .summer-map-open .summer-side {
+    position: absolute;
+    display: block;
+    inset: var(--summer-inset) var(--summer-inset) auto auto;
+    width: min(400px, calc(100% - 2 * var(--summer-inset)));
+    max-height: calc(100% - 2 * var(--summer-inset));
+    z-index: 1;
+  }
+  .summer-map-open .summer-room-view {
+    visibility: hidden;
+  }
+  #summerUI.summer-stage-pick .summer-map-open {
+    pointer-events: auto;
+  }
+  .summer-shell-door.summer-map-open .summer-room-view {
+    visibility: visible;
+  }
+  .summer-shell-door.summer-map-open .summer-location {
+    visibility: hidden;
+  }
+  .summer-shell-door.summer-map-open .summer-side {
+    max-height: calc(100% - clamp(140px, 29cqh, 250px));
+  }
+  #summerUI .summer-map-toggle {
+    display: inline-flex;
+  }
+  .summer-top {
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 3px 8px;
+  }
+  .summer-clock {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    justify-content: flex-start;
+  }
+  .summer-top-actions {
+    grid-column: 2;
+    grid-row: 1;
+  }
+  .summer-play-panel {
+    max-height: 72%;
+  }
+  .summer-plan {
+    height: clamp(150px, 29cqh, 220px);
+  }
+  #summerUI .summer-room {
+    font-size: 13px;
+  }
+  #summerUI .summer-button,
+  #summerUI .summer-action {
+    min-height: 40px;
+  }
+}
+
+@container (max-width: 430px) {
+  .summer-cover {
+    align-items: end;
+    background: linear-gradient(0deg, #211a18c7, #211a1815 72%);
+  }
+  .summer-cover-card {
+    max-width: 100%;
+    margin: auto 0 0;
+    padding: 18px;
+  }
+  .summer-cover-sun {
+    width: 34px;
+    height: 34px;
+    margin-bottom: 10px;
+  }
+  .summer-cover-title {
+    margin: 6px 0 10px;
+  }
+  .summer-cover-actions {
+    margin-top: 16px;
+  }
+  .summer-top {
+    padding-block: 6px;
+  }
+  #summerUI .summer-top .summer-button {
+    padding-inline: 7px;
+  }
+  .summer-sun:not(.summer-cover-sun) {
+    width: 19px;
+    height: 19px;
+  }
+  .summer-brand {
+    gap: 6px;
+  }
+  .summer-location {
+    padding: 9px 12px;
+  }
+  #summerUI .summer-action {
+    flex-basis: 129px;
+  }
+}
+
+@container (max-height: 485px) {
+  .summer-top {
+    padding-block: 5px;
+  }
+  .summer-layout {
+    gap: 9px;
+    padding-block: 7px;
+  }
+  .summer-room-view {
+    gap: 6px;
+  }
+  .summer-location {
+    padding: 6px 10px;
+  }
+  .summer-play-panel {
+    padding: 9px;
+    max-height: 75%;
+  }
+  .summer-cover-card {
+    padding-block: 16px;
+  }
+  .summer-cover-sun {
+    margin-bottom: 8px;
+  }
+}

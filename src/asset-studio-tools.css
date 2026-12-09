@@ -1,0 +1,8 @@
+.asset-studio-inspector {display:grid;gap:12px;margin:12px 0;padding:12px 0;border-top:1px solid var(--line,#41484c)}
+.asset-camera-skip {position:absolute;right:14px;bottom:39px;z-index:5;background:#24282deb;color:white}
+.asset-part-open {width:100%}
+
+#skipStoryCamera {position:absolute;right:14px;bottom:14px;z-index:9;background:#252c30;color:#fff}
+.live-asset-shortcuts {margin:10px 0}
+.live-asset-picker select, #liveCameraEditor select {width:100%;max-width:100%}
+#liveCameraEditor .row {margin:12px 0}

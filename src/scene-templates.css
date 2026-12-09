@@ -1,0 +1,105 @@
+.scene-template-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 180px), 1fr));
+  gap: 0.65rem;
+  margin: 0.8rem 0;
+}
+
+.scene-template-card {
+  align-content: start;
+  background: rgba(116, 139, 145, 0.12);
+  border: 1px solid rgba(170, 185, 191, 0.28);
+  border-radius: 0.7rem;
+  color: inherit;
+  cursor: pointer;
+  display: grid;
+  gap: 0.45rem;
+  padding: 0.8rem;
+  text-align: left;
+}
+
+.scene-template-card:hover {
+  background: rgba(116, 139, 145, 0.24);
+  border-color: #e7ae6d;
+}
+
+.scene-template-card:focus-visible {
+  outline: 2px solid #e7ae6d;
+  outline-offset: 2px;
+}
+
+.scene-template-glyph {
+  color: #e7ae6d;
+  font-size: 1.3rem;
+  line-height: 1;
+}
+
+.scene-template-description {
+  color: inherit;
+  font-size: 0.84rem;
+  line-height: 1.46;
+  opacity: 0.86;
+}
+
+.scene-template-retain,
+.scene-template-order-actions {
+  align-items: center;
+  display: flex;
+  gap: 0.45rem;
+}
+
+.scene-template-subsection {
+  border: 1px solid rgba(170, 185, 191, 0.24);
+  border-radius: 0.55rem;
+  margin-block: 0.55rem;
+}
+
+.scene-template-subsection > summary {
+  cursor: pointer;
+  font-weight: 630;
+  padding: 0.55rem 0.75rem;
+}
+
+.scene-template-fields {
+  min-width: 0;
+  padding: 0.1rem 0.75rem 0.75rem;
+}
+
+.scene-template-gates {
+  border: 1px solid rgba(170, 185, 191, 0.24);
+  border-radius: 0.45rem;
+  margin: 0.65rem 0;
+  padding: 0.55rem;
+}
+
+.scene-template-order {
+  display: grid;
+  gap: 0.35rem;
+  margin: 0.25rem 0;
+  padding-inline-start: 1.65rem;
+}
+
+.scene-template-order li > span:first-child {
+  display: inline-block;
+  min-width: 8rem;
+}
+
+.scene-template-order-actions {
+  display: inline-flex;
+  margin-inline-start: 0.6rem;
+}
+
+.scene-template-image {
+  border-radius: 0.35rem;
+  display: block;
+  height: auto;
+  max-height: 90px;
+  max-width: min(150px, 100%);
+  object-fit: contain;
+  margin-block: 0.3rem 0.65rem;
+}
+
+.scene-template-error {
+  color: #ffbaaa;
+  margin-block: 0.65rem;
+}
