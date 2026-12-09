@@ -37,7 +37,36 @@ export const sceneTemplates = [
     title: "Quan sát và ghi nhớ",
     description: "Quan sát chi tiết trong thời gian ngắn rồi chọn câu trả lời.",
   },
+  {
+    id: "touch",
+    glyph: "✋",
+    title: "Chạm & tương tác nhân vật",
+    description:
+      "Chạm hoặc dùng tay kéo tóc, vạt áo, vùng da trên nhân vật. Mỗi vùng có hiệu ứng đàn hồi và có thể phát một animation.",
+  },
 ];
+
+export const TOUCH_EFFECTS = [
+  ["poke", "Chạm nhẹ (nảy lên)"],
+  ["grab", "Giữ và kéo bằng tay"],
+];
+export const TOUCH_SOFT_TYPES = [
+  ["", "Không thêm đàn hồi"],
+  ["skin", "Da / thịt"],
+  ["cloth", "Vải / quần áo"],
+  ["hair", "Tóc"],
+];
+
+// Zones are stored as fractions of the actor's rest bounds (x: left→right,
+// y: feet→head, z: back→front) so the template fits any humanoid asset.
+export function defaultTouchZones(clips = []) {
+  const clip = (index) => clips.length ? clips[index % clips.length] : "";
+  return [
+    { id: "hair", label: "Tóc", icon: "〰", effect: "grab", soft: "hair", space: "bounds", center: [0.5, 0.92, 0.42], size: [0.62, 0.18, 0.95], colorFrom: [0.5, 1, 0.5], clip: clip(1), text: "Tóc đung đưa theo tay bạn." },
+    { id: "hem", label: "Vạt áo", icon: "◠", effect: "grab", soft: "cloth", space: "bounds", center: [0.5, 0.5, 0.6], size: [0.75, 0.16, 0.9], colorFrom: [0.5, 0.5, 1], clip: clip(2), text: "Vạt áo bị kéo rồi bật về chỗ cũ." },
+    { id: "shoulder", label: "Vai", icon: "◉", effect: "poke", soft: "skin", space: "bounds", center: [0.5, 0.78, 0.55], size: [0.9, 0.12, 0.9], clip: clip(3), text: "Nhân vật quay lại nhìn bạn." },
+  ];
+}
 
 const byId = (items, id) => items?.find((item) => item.id === id);
 const id = () => crypto.randomUUID();
@@ -114,6 +143,7 @@ export function createSceneTemplate(kind, project, { sourceScene } = {}) {
       loops: "Năm nhịp luyện tập",
       ordered: "Xếp đồ cho chuyến đi",
       timed: "Chi tiết trên chiếc khay",
+      touch: "Chạm để tương tác",
     }[kind],
     sourceScene,
   );
@@ -197,6 +227,17 @@ export function createSceneTemplate(kind, project, { sourceScene } = {}) {
       })),
       successText: "Bạn đã hoàn thành cả năm vòng.",
     };
+  } else if (kind === "touch") {
+    const actor = animatedActor(scene, project, assets);
+    const clips = byId([...project.assets, ...assets], actor.asset).clips || [];
+    scene.interaction = {
+      type: "touch",
+      prompt:
+        "Dùng tay tương tác với nhân vật: kéo tóc, kéo vạt áo và chạm vào vai.",
+      actorId: actor.id,
+      zones: defaultTouchZones(clips),
+      successText: "Nhân vật đã phản ứng với mọi vùng chạm.",
+    };
   } else if (kind === "ordered") {
     scene.interaction = orderedInteraction();
   } else if (kind === "timed") {
@@ -249,6 +290,7 @@ export function sceneTemplateUsesScene(scene, sceneId) {
 
 export function sceneTemplateUsesObject(scene, objectId) {
   const interaction = scene.interaction;
+  if (interaction?.type === "touch") return interaction.actorId === objectId;
   return (
     interaction?.type === "loops" &&
     (interaction.actorId === objectId ||
@@ -260,7 +302,8 @@ export function sceneTemplateUsesMedia(scene, mediaId) {
   const interaction = scene.interaction;
   return Boolean(
     interaction?.rounds?.some(({ imageId }) => imageId === mediaId) ||
-    interaction?.items?.some(({ imageId }) => imageId === mediaId),
+    interaction?.items?.some(({ imageId }) => imageId === mediaId) ||
+    interaction?.zones?.some(({ imageId }) => imageId === mediaId),
   );
 }
 
@@ -367,6 +410,37 @@ export function validateSceneTemplate(scene, project) {
         byId(data.choices, data.answer),
       "Cần nội dung quan sát, thời gian từ 1 đến 120 giây và một đáp án đúng.",
     );
+  } else if (data.type === "touch") {
+    const actor = byId(scene.objects, data.actorId);
+    const asset = actor && byId(project.assets, actor.asset);
+    need(
+      asset && records(data.zones, 1),
+      "Cần một nhân vật và ít nhất một vùng chạm có mã riêng.",
+    );
+    const fraction = (value, min) =>
+      Array.isArray(value) &&
+      value.length === 3 &&
+      value.every((n) => Number.isFinite(n) && n >= min && n <= 2);
+    for (const zone of data.zones) {
+      need(
+        textOk(zone.label) &&
+          ["poke", "grab"].includes(zone.effect) &&
+          (zone.soft === undefined ||
+            zone.soft === "" ||
+            ["skin", "cloth", "hair"].includes(zone.soft)) &&
+          (zone.regionId
+            ? textOk(zone.regionId)
+            : fraction(zone.center, -1) && fraction(zone.size, 0.001)) &&
+          (zone.clip === undefined ||
+            zone.clip === "" ||
+            asset?.clips?.includes(zone.clip)) &&
+          (zone.goal === undefined || integer(zone.goal, 1, 20)) &&
+          optionalText(zone.text) &&
+          optionalText(zone.icon) &&
+          image(zone.imageId),
+        "Vùng chạm " + zone.id + " thiếu tên, vị trí, hiệu ứng hoặc clip hợp lệ.",
+      );
+    }
   } else {
     need(false, "Loại mẫu không được hỗ trợ.");
   }
@@ -814,6 +888,93 @@ export function editSceneTemplate(project, scene, { modal, onApplied, error }) {
     });
   }
 
+  function drawTouch() {
+    const actors = objects
+      .filter((object) => byId(project.assets, object.asset)?.kind === "glb")
+      .map(({ id, name }) => [id, name]);
+    select(root, "Nhân vật được chạm", draft.actorId, actors, (actorId) => {
+      draft.actorId = actorId;
+      for (const zone of draft.zones)
+        if (zone.clip && !clips(actorId).includes(zone.clip)) zone.clip = "";
+      draw();
+    });
+    element(
+      "p",
+      "Vị trí vùng tính theo khung bao của nhân vật: X trái→phải, Y chân→đầu, Z sau→trước (0 đến 1). Vùng đàn hồi riêng của asset (Asset editor → Đàn hồi) cũng dùng được.",
+      root,
+      "meta",
+    );
+    const assetRegions =
+      byId(project.assets, byId(objects, draft.actorId)?.asset)?.softBody?.regions ?? [];
+    draft.zones.forEach((zone, index) => {
+      const host = subsection("Vùng " + (index + 1) + " · " + zone.label, zone.id, index === 0);
+      setText(host, "Tên vùng", zone, "label");
+      select(host, "Cách tương tác", zone.effect, TOUCH_EFFECTS, (value) => {
+        zone.effect = value;
+      });
+      if (assetRegions.length)
+        select(
+          host,
+          "Dùng vùng đàn hồi của asset",
+          zone.regionId ?? "",
+          [["", "Không, tự đặt vị trí bên dưới"], ...assetRegions.map(({ id, name }) => [id, name])],
+          (value) => {
+            setOptional(zone, "regionId", value);
+            draw();
+          },
+        );
+      if (!zone.regionId) {
+        select(host, "Hiệu ứng đàn hồi", zone.soft ?? "", TOUCH_SOFT_TYPES, (value) =>
+          setOptional(zone, "soft", value),
+        );
+        const axes = ["X", "Y", "Z"];
+        zone.center ??= [0.5, 0.5, 0.5];
+        zone.size ??= [0.3, 0.2, 0.5];
+        axes.forEach((axis, i) =>
+          number(host, "Tâm " + axis, zone.center[i], -1, 2, (value) => {
+            if (Number.isFinite(value)) zone.center[i] = value;
+          }, 0.01),
+        );
+        axes.forEach((axis, i) =>
+          number(host, "Cỡ " + axis, zone.size[i], 0.01, 2, (value) => {
+            if (Number.isFinite(value)) zone.size[i] = value;
+          }, 0.01),
+        );
+      }
+      select(
+        host,
+        "Animation khi chạm",
+        zone.clip ?? "",
+        [["", "Không phát clip"], ...clips(draft.actorId).map((clip) => [clip, clip])],
+        (value) => setOptional(zone, "clip", value),
+      );
+      number(host, "Số lần chạm để hoàn thành", zone.goal ?? 1, 1, 20, (value) => {
+        if (Number.isInteger(value)) zone.goal = value;
+      });
+      setText(host, "Phản hồi khi chạm", zone, "text", { multiline: true, optional: true });
+      setText(host, "Biểu tượng", zone, "icon", { optional: true });
+      if (draft.zones.length > 1)
+        button("Bỏ vùng", () => {
+          draft.zones.splice(index, 1);
+          draw();
+        }, host);
+    });
+    button("Thêm vùng chạm", () => {
+      const zone = {
+        id: id(),
+        label: "Vùng mới",
+        effect: "poke",
+        soft: "skin",
+        space: "bounds",
+        center: [0.5, 0.6, 0.6],
+        size: [0.3, 0.15, 0.6],
+      };
+      draft.zones.push(zone);
+      panelState.set(zone.id, true);
+      draw();
+    }, root);
+  }
+
   function drawTimed() {
     setText(root, "Chi tiết cho người chơi quan sát", draft, "clue", {
       multiline: true,
@@ -885,13 +1046,14 @@ export function editSceneTemplate(project, scene, { modal, onApplied, error }) {
     else if (draft.type === "loops") drawLoops();
     else if (draft.type === "ordered") drawOrdered();
     else if (draft.type === "timed") drawTimed();
+    else if (draft.type === "touch") drawTouch();
     if (draft.type !== "dialogue") {
       const host = subsection("Kết quả và nhiệm vụ", "outcome");
       setText(host, "Tin nhắn hoàn thành", draft, "successText", {
         multiline: true,
         optional: true,
       });
-      if (draft.type !== "loops")
+      if (draft.type !== "loops" && draft.type !== "touch")
         setText(host, "Tin nhắn khi chọn sai", draft, "wrongText", {
           multiline: true,
           optional: true,

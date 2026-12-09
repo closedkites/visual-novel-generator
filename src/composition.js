@@ -96,10 +96,16 @@ export function initScene(s) {
   return s;
 }
 export function remapSceneTemplateObjects(interaction, oldObjects, newObjects) {
-  if (interaction?.type !== "loops") return interaction;
+  if (interaction?.type !== "loops" && interaction?.type !== "touch")
+    return interaction;
   const actors = new Map(
     oldObjects.map(({ id }, index) => [id, newObjects[index]?.id]),
   );
+  if (interaction.type === "touch")
+    return {
+      ...interaction,
+      actorId: actors.get(interaction.actorId) ?? interaction.actorId,
+    };
   return {
     ...interaction,
     actorId: actors.get(interaction.actorId) ?? interaction.actorId,
@@ -118,7 +124,7 @@ export function duplicate(s, name) {
     row.id = crypto.randomUUID();
     if (row.target === s.id) row.target = c.id;
   }
-  if (c.interaction?.type === "loops") {
+  if (c.interaction?.type === "loops" || c.interaction?.type === "touch") {
     c.interaction = remapSceneTemplateObjects(
       c.interaction,
       s.objects,

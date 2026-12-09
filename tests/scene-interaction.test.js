@@ -242,3 +242,54 @@ test("timed observation holds answers until elapsed, routes a wrong answer, and 
   player.chooseTimed("red");
   assert.equal(events.at(-1).result, "complete");
 });
+
+function touch() {
+  return {
+    type: "touch",
+    actorId: "actor",
+    prompt: "Chạm vào nhân vật",
+    zones: [
+      { id: "hair", label: "Tóc", effect: "grab", soft: "hair", clip: "Toc", text: "Tóc bay" },
+      { id: "shoulder", label: "Vai", effect: "poke", clip: "Quay", goal: 2 },
+      { id: "extra", label: "Thêm", effect: "poke", required: false },
+    ],
+    questId: "touched-all",
+  };
+}
+
+test("mẫu chạm: kéo tóc, chạm vai đủ số lần thì hoàn thành và phát clip", () => {
+  const touches = [];
+  const { player, session, events, clips, context } = runtime(touch());
+  player.setTouch = (spec) => touches.push(spec);
+  player.touchKey = null;
+  player.syncTouch();
+  assert.equal(touches.at(-1).actorId, "actor");
+  assert.equal(player.touchZone("hair", "tap"), false, "hair needs a drag");
+  assert.equal(session.progress[0], 0);
+  assert.equal(player.touchZone("hair", "drag"), true);
+  assert.equal(session.progress[0], 50);
+  assert.deepEqual(clips.at(-1), ["actor", "Toc"]);
+  assert.equal(events.at(-1).text, "Tóc bay");
+  player.touchZone("extra", "tap");
+  assert.equal(session.progress[0], 50, "optional zones do not count");
+  player.touchZone("shoulder", "tap");
+  assert.equal(session.progress[0], 50);
+  assert.deepEqual(clips.at(-1), ["actor", "Quay"]);
+  player.touchZone("shoulder", "tap");
+  assert.equal(session.progress[0], 100);
+  assert.equal(events.at(-1).result, "complete");
+  assert.deepEqual(context().quests, ["touched-all"]);
+  assert.equal(touches.at(-1), null, "touch zones switch off when complete");
+  assert.equal(player.touchZone("shoulder", "tap"), false);
+});
+
+test("mẫu chạm: nút trên bảng thay cho thao tác kéo, lưu và khôi phục tiến độ", () => {
+  const { player, session } = runtime(touch());
+  assert.equal(player.touchZone("hair", "button"), true);
+  const saved = player.snapshot();
+  assert.deepEqual(saved.scene.touched, { hair: 1 });
+  const again = runtime(touch());
+  again.player.restore(saved);
+  assert.equal(again.player.state.touched.hair, 1);
+  assert.equal(session.progress[0], 50);
+});

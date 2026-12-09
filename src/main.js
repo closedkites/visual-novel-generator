@@ -51,6 +51,7 @@ import { Soundtrack, Overlay } from "./media.js";
 import { Director, editCuts } from "./director.js";
 import { duplicate, sceneLength } from "./composition.js";
 import { World, inspect, parsedGlb, releaseParsed } from "./world.js";
+import { installSoftBodies } from "./soft-body-world.js";
 import { openAssetEditor } from "./asset-editor.js";
 import { readEmbeddedGlb } from "./embedded-gltf.js";
 import { jsonParts, parseJsonBlob } from "./big-json.js";
@@ -515,6 +516,14 @@ const interaction = new SceneInteraction({
       };
       summer.save();
     }
+  },
+  setTouch(spec) {
+    world?.setTouchZones(
+      spec && {
+        ...spec,
+        onTouch: ({ zoneId, kind }) => interaction.touchZone(zoneId, kind),
+      },
+    );
   },
   image: (id) =>
     project.media.find((m) => m.id === id && m.kind === "image")?.data || "",
@@ -2221,11 +2230,12 @@ async function editAsset(a) {
     error(e);
   }
 }
-async function applyAssetEdit(a, { data, clips, rigMap, renames, asNew, linearSkin }) {
+async function applyAssetEdit(a, { data, clips, rigMap, renames, asNew, linearSkin, softBody }) {
   if (asNew) {
     const n = { id: uid(), name: a.name + " · đã chỉnh", kind: "glb", data, clips };
     if (rigMap) n.rigMap = rigMap;
     if (linearSkin) n.linearSkin = true;
+    if (softBody) n.softBody = softBody;
     if (a.category) n.category = a.category;
     project.assets.push(n);
     library();
@@ -2238,6 +2248,8 @@ async function applyAssetEdit(a, { data, clips, rigMap, renames, asNew, linearSk
   else delete next.rigMap;
   if (linearSkin) next.linearSkin = true;
   else delete next.linearSkin;
+  if (softBody) next.softBody = softBody;
+  else delete next.softBody;
   delete next.durations;
   delete next.thumb;
   project.assets[project.assets.indexOf(a)] = next;
@@ -3581,6 +3593,7 @@ $("vnStage").addEventListener("stagecamera", (e) => {
       : "Bỏ qua chuyển động camera";
 });
 installPartEditing(World);
+installSoftBodies(World);
 const assetStudio = createAssetStudioTools({
   world: () => world,
   project: () => project,
