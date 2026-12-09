@@ -62,6 +62,35 @@ const seek = (video, t) =>
     video.currentTime = t;
   });
 
+// Recordings straight from MediaRecorder (phone screen recorders, browser
+// captures) are WebM files without a duration in the header: the browser
+// reports Infinity until it has scanned to the end. Seek far past the end so
+// it finds the real length, then come back.
+export async function videoDuration(video) {
+  if (Number.isFinite(video.duration) && video.duration > 0) return video.duration;
+  await new Promise((ok) => {
+    const done = () => {
+      if (!Number.isFinite(video.duration)) return;
+      video.removeEventListener("durationchange", done);
+      video.removeEventListener("timeupdate", done);
+      clearTimeout(timer);
+      ok();
+    };
+    const timer = setTimeout(() => {
+      video.removeEventListener("durationchange", done);
+      video.removeEventListener("timeupdate", done);
+      ok();
+    }, 15000);
+    video.addEventListener("durationchange", done);
+    video.addEventListener("timeupdate", done);
+    video.currentTime = 1e7;
+  });
+  const d = video.duration;
+  if (!Number.isFinite(d) || !(d > 0)) throw Error("Không đọc được độ dài video. Hãy chuyển video sang MP4 (H.264) rồi thử lại.");
+  await seek(video, 0);
+  return d;
+}
+
 /**
  * Track the person in a video file, frame by frame.
  * Returns {fps, frames: [{t, world: [[x,y,z,visibility]×33] | null, image: [[x,y]×33] | null}], width, height}.
@@ -86,8 +115,9 @@ export async function trackVideo(file, { quality = "full", fps = 30, start = 0, 
     } catch (e) {
       throw Error("Không tải được MediaPipe Pose (cần kết nối mạng lần đầu): " + (e.message || e));
     }
+    const duration = await videoDuration(video);
     const from = Math.max(0, start),
-      to = Math.min(video.duration || 0, end);
+      to = Math.min(duration, end > 0 ? end : Infinity);
     if (!(to - from > 0.1)) throw Error("Đoạn video quá ngắn.");
     const count = Math.floor((to - from) * fps) + 1;
     const frames = [];

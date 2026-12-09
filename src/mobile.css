@@ -1,0 +1,141 @@
+/* Phones and small tablets: one column, rows of buttons that scroll sideways
+   instead of breaking words onto several lines, and finger-sized controls. */
+@media (max-width: 740px) {
+  header button,
+  header select,
+  #workspaceNav > button {
+    white-space: nowrap;
+    flex: none;
+  }
+  #workspaceNav {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    -webkit-overflow-scrolling: touch;
+    padding: 0 4px;
+  }
+  #workspaceNav::-webkit-scrollbar {
+    display: none;
+  }
+  #workspaceNav > .spacer {
+    display: none;
+  }
+  /* Viewport, then properties of the selected object, then the object tree,
+     then the library: the order of a typical edit. */
+  main {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .center {
+    grid-row: 1;
+  }
+  .right {
+    grid-row: 2;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+  .left {
+    grid-row: 3;
+    border-right: 0;
+    border-top: 1px solid var(--line);
+  }
+  /* Long lists scroll inside their box so the page stays short. */
+  #tree {
+    max-height: 42dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  #assets {
+    grid-template-columns: repeat(auto-fill, minmax(104px, 1fr));
+    max-height: 62dvh;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+  }
+  .sequence .sectionTitle {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .sequence .sectionTitle button {
+    white-space: nowrap;
+    flex: none;
+  }
+  #viewTop {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  #transport {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  #transport #scrub {
+    flex: 1 1 140px;
+    min-width: 120px;
+  }
+  /* Playing: the 3D view and the play controls fit on one screen. */
+  .playing header .brand,
+  .playing header .divide,
+  .playing .sceneHead {
+    display: none;
+  }
+  .playing #view {
+    min-height: 54dvh;
+  }
+  .assetEditor .aeTabs button {
+    white-space: nowrap;
+  }
+  /* The editor's camera bar stays one thin row that scrolls sideways, so it
+     does not cover the model's head and hands. */
+  .aeBar {
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    scrollbar-width: none;
+    top: 6px;
+    left: 6px;
+    right: 6px;
+  }
+  .aeBar::-webkit-scrollbar {
+    display: none;
+  }
+  .aeBar > * {
+    flex: none;
+    white-space: nowrap;
+  }
+  .aeBar .spacer {
+    display: none;
+  }
+}
+
+/* Finger-sized targets wherever the main pointer is a finger. */
+@media (pointer: coarse) {
+  .tabs button,
+  .aeTabs button,
+  .dialogActions button,
+  #transport button,
+  .aeSec button,
+  .aeFoot button {
+    min-height: 40px;
+  }
+  .aeBar button,
+  .aeBar select,
+  .aeBar label {
+    min-height: 34px;
+  }
+  .aeCheck {
+    min-height: 36px;
+    display: inline-flex;
+    align-items: center;
+  }
+  input[type="range"] {
+    min-height: 32px;
+  }
+  /* The editor dialog uses the whole phone screen. */
+  @media (max-width: 740px) {
+    dialog.assetEditor {
+      width: 100vw;
+      max-width: 100vw;
+      height: 100dvh;
+      max-height: 100dvh;
+      margin: 0;
+      border-radius: 0;
+    }
+  }
+}

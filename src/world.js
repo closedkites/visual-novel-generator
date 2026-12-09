@@ -24,6 +24,7 @@ import {
   rigOf,
   solvePins,
 } from "./ik-pins.js";
+import { gizmoSize, pickRadius } from "./touch.js";
 const cache = new WeakMap();
 const defaultCamera = { eye: [6.8, 5.45, 8.85], target: [0, 1.1, 0], fov: 35 };
 const defaultInteriorCamera = {
@@ -51,6 +52,29 @@ function load(a) {
       }),
     );
   return cache.get(a);
+}
+// The parsed model of a GLB asset, shared with every placed copy.
+export const parsedGlb = load;
+// Large models stay parsed only while a scene shows them. A 100 MB GLB takes
+// several hundred MB once parsed, so keeping every model the library ever
+// thumbnailed or inspected exhausts a phone's memory.
+const KEEP_PARSED = 8 * 1024 * 1024;
+export function releaseParsed(a, inUse = false) {
+  const p = cache.get(a);
+  if (!p || inUse || (a.data?.length || 0) < KEEP_PARSED) return false;
+  cache.delete(a);
+  p.then((g) =>
+    g.scene.traverse((n) => {
+      if (!n.isMesh) return;
+      n.geometry?.dispose();
+      for (const m of [n.material].flat())
+        if (m) {
+          for (const v of Object.values(m)) if (v?.isTexture) v.dispose();
+          m.dispose();
+        }
+    }),
+  ).catch(() => {});
+  return true;
 }
 export async function inspect(a) {
   let g = await load(a);
@@ -192,7 +216,7 @@ export class World {
     this.roomLimit = new T.Vector3();
     this.orbit.addEventListener("change", () => this.keepCameraInRoom());
     this.transform = new TransformControls(this.cam, r.domElement);
-    this.transform.setSize(0.69);
+    this.transform.setSize(gizmoSize(0.69));
     this.scene.add(this.transform.getHelper());
     this.transform.addEventListener("dragging-changed", (e) => {
       this.orbit.enabled = !this.fixed && !e.value;
@@ -396,6 +420,8 @@ export class World {
     }
     this.root.clear();
     this.items.clear();
+    const used = new Set(scene.objects.map((o) => o.asset));
+    for (const a of assets) if (a.kind === "glb" && !used.has(a.id)) releaseParsed(a);
     await Promise.all(
       scene.objects.map(async (o) => {
         const a = assets.find((x) => x.id === o.asset);
@@ -601,7 +627,7 @@ export class World {
       if (!rig) return null;
       const r = canvas.getBoundingClientRect();
       let best = null,
-        bestD = 13 ** 2;
+        bestD = pickRadius(e, 13) ** 2;
       for (const h of rig.handles) {
         const p = h.bone.getWorldPosition(new T.Vector3()).project(this.cam);
         if (Math.abs(p.z) > 1) continue;
@@ -802,7 +828,13 @@ export class World {
     this.thumbnail({ kind: "__none" });
     const model = clone(g.scene);
     setLinearSkinning(model, !!a.linearSkin);
-    return this.snapshot(model);
+    const src = this.snapshot(model);
+    // Free the GPU copy the thumbnail renderer made, and the parsed model
+    // when no scene shows it.
+    this.thumb.renderLists.dispose();
+    this.thumb.info.reset();
+    if (![...this.items.values()].some((item) => item.asset === a)) releaseParsed(a);
+    return src;
   }
   snapshot(model) {
     this.ts.add(model);

@@ -13,7 +13,7 @@ const result = await build({
   legalComments: "inline",
   write: false,
 });
-const css = (await Promise.all(["style.css", "summer.css", "summer-editor.css", "game-shell.css", "scene-templates.css", "scene-interaction.css", "part-editor.css", "asset-studio-tools.css", "pose-editor.css", "asset-editor.css"].map(source))).join(
+const css = (await Promise.all(["style.css", "summer.css", "summer-editor.css", "game-shell.css", "scene-templates.css", "scene-interaction.css", "part-editor.css", "asset-studio-tools.css", "pose-editor.css", "asset-editor.css", "mobile.css"].map(source))).join(
   "\n",
 );
 const html = (await source("template.html"))

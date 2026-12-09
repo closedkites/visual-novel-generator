@@ -50,10 +50,13 @@ import { roomCatalog, createRoom, roomKinds } from "./interiors.js";
 import { Soundtrack, Overlay } from "./media.js";
 import { Director, editCuts } from "./director.js";
 import { duplicate, sceneLength } from "./composition.js";
-import { World, inspect } from "./world.js";
+import { World, inspect, parsedGlb, releaseParsed } from "./world.js";
 import { installSoftBodies } from "./soft-body-world.js";
 import { openAssetEditor } from "./asset-editor.js";
 import { readEmbeddedGlb } from "./embedded-gltf.js";
+import { jsonParts, parseJsonBlob } from "./big-json.js";
+import { roomForFiles } from "./storage-health.js";
+import { longPress } from "./touch.js";
 import { rigOf } from "./ik-pins.js";
 import { autoMapBones, rigBones, missingCore } from "./humanoid.js";
 import {
@@ -1454,8 +1457,9 @@ function removeConfirm(msg, fn) {
     fn();
   };
 }
+// data: a string, or the pieces of one too long for a single string.
 function download(data, name, type) {
-  let url = URL.createObjectURL(new Blob([data], { type }));
+  let url = URL.createObjectURL(new Blob(Array.isArray(data) ? data : [data], { type }));
   let a = document.createElement("a");
   a.href = url;
   a.download = name;
@@ -1469,14 +1473,13 @@ function toPlayer(mode) {
       : project;
   if (outputProject !== project)
     outputProject.localization = { sourceLanguage: "en", translations: {} };
-  const data = JSON.stringify({ mode, project: outputProject }).replace(
-    /</g,
-    "\\u003c",
-  );
-  return pristine.replace(
-    '<script id="bootData" type="application/json">null</script>',
-    () => '<script id="bootData" type="application/json">' + data + "</script>",
-  );
+  const slot = '<script id="bootData" type="application/json">null</script>';
+  const at = pristine.indexOf(slot);
+  return [
+    pristine.slice(0, at) + '<script id="bootData" type="application/json">',
+    ...jsonParts({ mode, project: outputProject }, { escapeLt: true }),
+    "</script>" + pristine.slice(at + slot.length),
+  ];
 }
 function exportDialog() {
   modal(
@@ -1489,12 +1492,18 @@ function exportDialog() {
     ["outJson", "json", ".json", "application/json"],
   ])
     $(id).onclick = () => {
-      download(
-        mode === "json" ? JSON.stringify(project) : toPlayer(mode),
-        project.name + ext,
-        type,
-      );
-      $("dialog").close();
+      try {
+        const parts = mode === "json" ? jsonParts(project) : toPlayer(mode);
+        const size = parts.reduce((n, p) => n + p.length, 0);
+        download(parts, project.name + ext, type);
+        $("dialog").close();
+        // A browser opens a game file only when its data fits in one string.
+        if (mode !== "json" && size > 450e6)
+          tell("Đã xuất " + Math.round(size / 1e6) + " MB. Game HTML trên ~450 MB có thể không mở được trong trình duyệt: hãy giảm dung lượng model (ít blend shape, texture nhỏ hơn) trước khi phát hành.");
+        else tell("Đã xuất " + Math.round(size / 1e6) + " MB.");
+      } catch (e) {
+        error(e);
+      }
     };
 }
 const num = (i) => String(i + 1).padStart(2, "0"),
@@ -1578,7 +1587,7 @@ function library() {
           artSrc(project.story[a.artKind].find((s) => s.id === a.artId)),
         );
       else if (!athumb.has(a) && world && a.kind !== "glb") athumb.set(a, world.thumbnail(a));
-      let pic = athumb.get(a);
+      let pic = athumb.get(a) || (a.kind === "glb" ? a.thumb : null);
       return (
         '<button class="asset" draggable="true" data-asset="' +
         esc(a.id) +
@@ -1599,18 +1608,26 @@ function library() {
   lazyThumbs();
 }
 // Render GLB thumbnails only when their tile scrolls into view.
+let thumbSave;
 const thumbWatch = new IntersectionObserver((entries) => {
   for (const e of entries) {
     if (!e.isIntersecting || !world) continue;
     thumbWatch.unobserve(e.target);
     const a = asset(e.target.dataset.asset);
-    if (!a || athumb.has(a)) continue;
+    if (!a || athumb.has(a) || a.thumb) continue;
     athumb.set(a, null);
     world
       .glbThumbnail(a)
       .then((src) => {
         if (!src) return;
         athumb.set(a, src);
+        // Keep the picture with the asset so the next visit shows it
+        // without parsing the whole model again.
+        if (src.length < 200000) {
+          a.thumb = src;
+          clearTimeout(thumbSave);
+          thumbSave = setTimeout(() => save(false, false), 1500);
+        }
         const tile = $("assets").querySelector('[data-asset="' + CSS.escape(a.id) + '"] .thumb');
         if (tile) tile.innerHTML = '<img draggable="false" alt="" src="' + src + '">';
       })
@@ -1621,7 +1638,7 @@ function lazyThumbs() {
   thumbWatch.disconnect();
   for (const b of $("assets").querySelectorAll("[data-asset]")) {
     const a = asset(b.dataset.asset);
-    if (a?.kind === "glb" && !a.interiorModel && !athumb.has(a)) thumbWatch.observe(b);
+    if (a?.kind === "glb" && !a.interiorModel && !athumb.has(a) && !a.thumb) thumbWatch.observe(b);
   }
 }
 function assetCats() {
@@ -2234,6 +2251,7 @@ async function applyAssetEdit(a, { data, clips, rigMap, renames, asNew, linearSk
   if (softBody) next.softBody = softBody;
   else delete next.softBody;
   delete next.durations;
+  delete next.thumb;
   project.assets[project.assets.indexOf(a)] = next;
   fixClipRefs(a.id, renames, clips);
   athumb.delete(a);
@@ -2271,7 +2289,7 @@ function fixClipRefs(id, renames, clips) {
 // animation source and the pose tool knows its limbs.
 async function detectRigMap(a) {
   try {
-    const g = await readEmbeddedGlb(a.data);
+    const g = await parsedGlb(a);
     const bones = rigBones(g.scene);
     if (!bones.length) return;
     const map = autoMapBones(bones);
@@ -2581,6 +2599,8 @@ function assetInUse(a) {
   const { assets, ...rest } = authoredProject();
   return JSON.stringify(rest).includes('"' + a.id + '"');
 }
+// Phones: press and hold a tile for the same menu.
+longPress($("assets"), "[data-asset]", (el) => $("assets").oncontextmenu({ target: el, preventDefault() {} }));
 $("assets").oncontextmenu = (e) => {
   const el = e.target.closest("[data-asset]");
   const a = el && asset(el.dataset.asset);
@@ -2632,6 +2652,8 @@ async function glbs(files, place = null) {
   let dest = scene(),
     owner = project,
     added = 0;
+  const fresh = [];
+  if (!(await roomForFiles(files))) return;
   for (let f of files) {
     try {
       if (!f.name.toLowerCase().endsWith(".glb"))
@@ -2653,6 +2675,7 @@ async function glbs(files, place = null) {
       await detectRigMap(a);
       if (owner !== project || !project.scenes.includes(dest)) return;
       project.assets.push(a);
+      fresh.push(a);
       if (place) {
         const o = instance(a, place);
         dest.objects.push(o);
@@ -2670,6 +2693,20 @@ async function glbs(files, place = null) {
     library();
     render();
     await populate();
+    // Picture each new model once, then let go of the parsed copy of the
+    // ones no scene shows yet.
+    for (const a of fresh) {
+      if (a.thumb || !world) continue;
+      try {
+        const src = await world.glbThumbnail(a);
+        if (src && src.length < 200000) {
+          a.thumb = src;
+          athumb.set(a, src);
+        }
+      } catch {}
+      releaseParsed(a, scene().objects.some((o) => o.asset === a.id));
+    }
+    if (fresh.length) library();
     save();
     if (added === files.length)
       tell(
@@ -2746,7 +2783,8 @@ $("projectFile").onchange = async (e) => {
   try {
     const f = e.target.files[0];
     if (!f) return;
-    let p = openStudioProject(JSON.parse(await f.text()));
+    tell("Đang đọc " + f.name + "…");
+    let p = openStudioProject(await parseJsonBlob(f));
     for (let a of p.assets) if (a.kind === "glb") await inspect(a);
     modal(
       "Mở project từ JSON?",
@@ -2756,7 +2794,7 @@ $("projectFile").onchange = async (e) => {
     );
     $("backup").onclick = () =>
       download(
-        JSON.stringify(project),
+        jsonParts(project),
         project.name + ".json",
         "application/json",
       );

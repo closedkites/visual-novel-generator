@@ -230,7 +230,24 @@ Dùng **Chơi thử** để chạy từ scene đầu và **Về biên tập** đ
 
 ## Lưu và dùng trong game khác
 
-**Xuất → Dự án JSON** tạo bản sao chỉnh sửa được, gồm GLB, chuỗi clip, đối tượng, UI, media, thoại và quy tắc. Dùng **Mở dự án** để nạp lại. Bản tự lưu dùng IndexedDB của trình duyệt. Hãy xuất JSON khi cần chuyển máy hoặc sao lưu.
+**Xuất → Project JSON** tạo bản sao chỉnh sửa được, gồm GLB, chuỗi clip, đối tượng, UI, media, thoại và quy tắc. Dùng **Mở dự án** để nạp lại. Bản tự lưu dùng IndexedDB của trình duyệt. Hãy xuất JSON khi cần chuyển máy hoặc sao lưu.
+
+### Bản online và bản trên máy
+
+Bản online (https://closedkites.github.io/visual-novel-generator/) và tệp **dist/index.html** mở trên máy dùng chung mã, nhưng mỗi nơi có kho lưu riêng: project tạo ở bản online không tự xuất hiện ở bản trên máy, và ngược lại. Hãy dùng **Xuất → Project JSON** rồi **Nhập JSON** để chuyển.
+
+- Project nhiều model lớn (ví dụ 5 model 100–190 MB, khoảng 800 MB) vẫn xuất và nhập JSON được.
+- Lần nhập GLB đầu tiên, Studio xin trình duyệt giữ dữ liệu lâu dài. Không có quyền này, Safari có thể xoá dữ liệu của trang sau 7 ngày không mở, Chrome và Firefox có thể xoá khi ổ đĩa đầy. Vẫn nên xuất JSON định kỳ.
+- Trước khi nhập, Studio báo nếu bộ nhớ trình duyệt không đủ chỗ.
+- Game HTML xuất ra trên khoảng 450 MB có thể không mở được trong trình duyệt. Hãy giảm dung lượng model trước khi phát hành.
+- Video → chuyển động cần mạng ở lần đầu để tải MediaPipe, ở cả hai bản.
+
+### Dùng trên điện thoại
+
+- Trên màn hình hẹp, trang xếp thành một cột: khung 3D, thuộc tính đối tượng, cây đối tượng, rồi thư viện asset. Cây đối tượng và thư viện cuộn trong khung riêng.
+- **Nhấn giữ** một asset trong thư viện để mở menu (Asset editor, nhóm, xoá), thay cho chuột phải.
+- Chấm khớp khi tạo dáng và mũi tên di chuyển/xoay được phóng to để chạm bằng ngón tay.
+- Model nặng trên 60 MB dễ làm trình duyệt điện thoại tải lại trang vì thiếu RAM. Studio cảnh báo trước khi nhập. Nên dùng bản nhẹ hơn (ít blend shape, texture 2K) khi làm trên điện thoại.
 
 **Xuất → Minigame HTML** tạo một tệp gồm trình phát và toàn bộ dữ liệu. Đặt tệp trên máy chủ của game, ví dụ tại /minigames/vo-dai.html. Trong game web, nhúng bằng iframe và lắng nghe sự kiện hoàn thành.
 
