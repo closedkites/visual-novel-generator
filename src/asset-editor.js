@@ -27,6 +27,7 @@ import { faceClipsFor, graftHead, trimClip, undoGraft } from "./head-graft.js";
 import { exportGlbDataUrl } from "./glb-export.js";
 import { installDualQuaternionSkinning, setLinearSkinning } from "./dq-skinning.js";
 import { modelBounds } from "./bounds.js";
+import { gizmoSize, pickRadius } from "./touch.js";
 import { EFFECTORS, LIMBS, PosePrior, applyPose, capturePose, poseFromClip, posesToClip, solvePose } from "./pose-tools.js";
 
 installDualQuaternionSkinning();
@@ -137,7 +138,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   const orbit = new OrbitControls(cam, renderer.domElement);
   orbit.enableDamping = true;
   const gizmo = new TransformControls(cam, renderer.domElement);
-  gizmo.setSize(0.7);
+  gizmo.setSize(gizmoSize(0.7));
   scene.add(gizmo.getHelper());
   gizmo.addEventListener("dragging-changed", (e) => (orbit.enabled = !e.value));
   const resize = () => {
@@ -328,7 +329,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     const r = renderer.domElement.getBoundingClientRect();
     const ndc = new T.Vector2(((e.clientX - r.left) / r.width) * 2 - 1, 1 - ((e.clientY - r.top) / r.height) * 2);
     let best = null,
-      bestD = 14 ** 2;
+      bestD = pickRadius(e, 14) ** 2;
     for (const m of markers.children) {
       if (!m.userData.key) continue;
       const p = m.position.clone().project(cam);

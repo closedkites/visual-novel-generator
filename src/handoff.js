@@ -2,6 +2,21 @@ import { zipSync, strToU8 } from "three/addons/libs/fflate.module.js";
 import { artSrc } from "./story-art.js";
 import { parseDataUrl } from "./data-url.js";
 import { scriptFile } from "./story-model.js";
+import { jsonParts } from "./big-json.js";
+
+// project.json as bytes, built piece by piece: with large GLB models the
+// text is longer than a browser string can be. Big files are stored without
+// compression, which would take minutes and save little on base64 models.
+function projectJson(project) {
+  const pieces = jsonParts(project).map((p) => strToU8(p));
+  const out = new Uint8Array(pieces.reduce((n, p) => n + p.length, 0));
+  let at = 0;
+  for (const p of pieces) {
+    out.set(p, at);
+    at += p.length;
+  }
+  return out.length > 50e6 ? [out, { level: 0 }] : out;
+}
 const guide = `# Làm việc với project Visual Novel Studio
 
 Người viết kịch bản chỉnh story.json. Người dựng game chỉnh game scene thủ công trong Visual Novel Studio; project.json là bản đầy đủ để mở hoặc khôi phục trong studio.
@@ -29,7 +44,7 @@ export function codexArchive(project) {
   return zipSync(
     {
       ...art,
-      "project.json": strToU8(JSON.stringify(project)),
+      "project.json": projectJson(project),
       "story.json": strToU8(JSON.stringify(scriptFile(project), null, 2)),
       "AGENTS.md": strToU8(
         guide +
