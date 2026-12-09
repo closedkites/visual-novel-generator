@@ -27,6 +27,7 @@ import { faceClipsFor, graftHead, trimClip, undoGraft } from "./head-graft.js";
 import { exportGlbDataUrl } from "./glb-export.js";
 import { installDualQuaternionSkinning, setLinearSkinning } from "./dq-skinning.js";
 import { modelBounds } from "./bounds.js";
+import { createSoftPanel } from "./asset-soft-panel.js";
 import { EFFECTORS, LIMBS, PosePrior, applyPose, capturePose, poseFromClip, posesToClip, solvePose } from "./pose-tools.js";
 
 installDualQuaternionSkinning();
@@ -98,7 +99,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   dlg.innerHTML =
     '<div class="aeHead"><div><small>ASSET EDITOR</small><h2></h2></div><span class="aeStatus" role="status"></span><button type="button" class="ic aeClose" aria-label="Đóng" title="Đóng">✕</button></div>' +
     '<div class="aeBody"><div class="aeView"><div class="aeBar"><button type="button" data-cam="front">Trước</button><button type="button" data-cam="side">Bên</button><button type="button" data-cam="free">Tự do</button><span class="spacer"></span><label><input type="checkbox" class="aeRefOn" checked> Tham chiếu</label><select class="aeRefPlace" aria-label="Vị trí tham chiếu"><option value="side">Đứng cạnh</option><option value="overlay">Chồng lên</option></select><button type="button" class="aePlay">⏸ Dừng</button></div><p class="aeHint"></p></div>' +
-    '<aside class="aeSide"><div class="aeTabs"><button type="button" data-tab="size">Kích thước</button><button type="button" data-tab="rig">Rig</button><button type="button" data-tab="pose">Tạo dáng</button><button type="button" data-tab="anim">Animation</button></div><div class="aePanel"></div></aside></div>' +
+    '<aside class="aeSide"><div class="aeTabs"><button type="button" data-tab="size">Kích thước</button><button type="button" data-tab="rig">Rig</button><button type="button" data-tab="pose">Tạo dáng</button><button type="button" data-tab="anim">Animation</button><button type="button" data-tab="soft">Đàn hồi</button></div><div class="aePanel"></div></aside></div>' +
     '<div class="aeFoot"><span class="aeDirty"></span><span class="spacer"></span><button type="button" class="outline aeSaveNew">Lưu thành asset mới</button><button type="button" class="accent aeSave">Lưu vào asset này</button></div>';
   document.body.append(dlg);
   const $ = (sel) => dlg.querySelector(sel);
@@ -749,6 +750,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     if (tab === "size") drawSize();
     else if (tab === "rig") drawRig();
     else if (tab === "pose") drawPose();
+    else if (tab === "soft") softPanel.enter();
     else drawAnim();
   }
   function drawSize() {
@@ -1607,6 +1609,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
       if (rigState === "draft") throw Error("Hãy bấm “Gắn xương” để hoàn tất rig, hoặc chuyển sang tab khác trước khi lưu.");
       wrapper.updateMatrixWorld(true);
       const bake = new T.Matrix4().multiplyMatrices(wrapper.matrix, work.matrix);
+      const softRegions = softPanel.exportRegions(bake);
       const source = rigState === "bound" ? [rigRoot] : work.children.filter((c) => c.visible);
       const objects = source.map((o) => {
         const c = cloneRig(o);
@@ -1629,15 +1632,36 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
         renames,
         asNew,
         linearSkin,
+        softBody: softRegions.length ? { regions: softRegions } : undefined,
       });
       dirty = false;
       close();
     } catch (e) {
       status("");
       $(".aeSave").disabled = $(".aeSaveNew").disabled = false;
+      softPanel.resume();
       tell(e.message || String(e));
     }
   }
+
+  // --- soft bodies (skin, cloth, hair) --------------------------------------
+  const softPanel = createSoftPanel({
+    asset,
+    work,
+    scene,
+    cam,
+    renderer,
+    orbit,
+    panel,
+    hint,
+    markDirty,
+    clipNames: () => clips.filter((c) => !removed.has(c)).map((c) => c.name),
+    playClip: (name) => {
+      const entry = clips.find((c) => c.name === name && !removed.has(c));
+      if (entry) play(effectiveClip(entry.clip), entry.name);
+      else stopPreview();
+    },
+  });
 
   // --- lifecycle ---------------------------------------------------------
   let raf = 0,
@@ -1648,6 +1672,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     last = now;
     if (mixer && playing) mixer.update(dt);
     if (refMixer && playing) refMixer.update(dt);
+    softPanel.step(playing || !mixer ? dt : 0);
     if (mixer || jointEdit || tab === "pose") refreshMarkers();
     orbit.update();
     renderer.render(scene, cam);
@@ -1655,6 +1680,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   function close() {
     if (dirty && !confirm("Đóng Asset editor và bỏ các thay đổi chưa lưu?")) return;
     cancelAnimationFrame(raf);
+    softPanel.dispose();
     ro.disconnect();
     gizmo.dispose();
     orbit.dispose();
@@ -1683,6 +1709,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
         }
         if (tab !== b.dataset.tab) hint("");
         if (tab === "pose" && b.dataset.tab !== "pose") leavePose();
+        if (tab === "soft" && b.dataset.tab !== "soft") softPanel.leave();
         tab = b.dataset.tab;
         if (tab === "pose") enterPose();
         if (tab !== "rig") {

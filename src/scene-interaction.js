@@ -1,4 +1,4 @@
-const kinds = new Set(["dialogue", "loops", "ordered", "timed"]);
+const kinds = new Set(["dialogue", "loops", "ordered", "timed", "touch"]);
 const copy = {
   en: {
     continue: "Continue",
@@ -15,6 +15,9 @@ const copy = {
     watching: "Observe before answering.",
     clock: "Time remaining",
     order: "Choose in order",
+    zones: "Touch zones",
+    touchHint: "Tap or drag the highlighted parts of the character.",
+    needDrag: "Hold and drag this part.",
   },
   vi: {
     continue: "Tiếp tục",
@@ -31,6 +34,9 @@ const copy = {
     watching: "Quan sát trước khi trả lời.",
     clock: "Thời gian còn lại",
     order: "Chọn đúng thứ tự",
+    zones: "Vùng chạm",
+    touchHint: "Chạm hoặc kéo các vùng trên nhân vật.",
+    needDrag: "Giữ và kéo vùng này.",
   },
 };
 
@@ -92,7 +98,15 @@ function freshState() {
     selected: null,
     settled: false,
     notice: null,
+    touched: {},
+    clipZone: null,
   };
+}
+
+// Touch zones that must be completed, and how many touches each needs.
+export function touchGoals(template) {
+  const zones = (template?.zones || []).filter((zone) => zone.required !== false);
+  return zones.map((zone) => [zone.id, Math.max(1, Math.round(safeNumber(zone.goal, 1)) || 1)]);
 }
 
 function safeNumber(value, defaultValue = 0) {
@@ -108,6 +122,7 @@ export class SceneInteraction {
     playClip,
     outcome,
     changed,
+    setTouch,
   } = {}) {
     Object.assign(this, {
       language,
@@ -117,6 +132,7 @@ export class SceneInteraction {
       playClip,
       outcome,
       changed,
+      setTouch,
     });
     this.records = new Map();
     this.session = null;
@@ -167,6 +183,7 @@ export class SceneInteraction {
     this.loading = loading;
     if (!template) {
       this.clearClip();
+      this.syncTouch();
       this.panel?.remove();
       this.panel = null;
       return false;
@@ -175,11 +192,14 @@ export class SceneInteraction {
     this.state = this.records.get(scene.id);
     this.render();
     this.syncClip();
+    this.syncTouch();
     return true;
   }
 
   reset() {
     this.clearClip();
+    if (this.touchKey) this.setTouch?.(null);
+    this.touchKey = null;
     this.records.clear();
     this.signature = null;
     this.pendingRestore = null;
@@ -191,7 +211,11 @@ export class SceneInteraction {
     return Object.fromEntries(
       [...this.records].map(([id, state]) => [
         id,
-        { ...state, roundTime: { ...state.roundTime } },
+        {
+          ...state,
+          roundTime: { ...state.roundTime },
+          touched: { ...state.touched },
+        },
       ]),
     );
   }
@@ -217,6 +241,13 @@ export class SceneInteraction {
               typeof value.selected === "string" ? value.selected : null,
             settled: value.settled === true,
             notice: typeof value.notice === "string" ? value.notice : null,
+            touched: Object.fromEntries(
+              Object.entries(value.touched || {}).filter(
+                ([, n]) => Number.isInteger(n) && n > 0,
+              ),
+            ),
+            clipZone:
+              typeof value.clipZone === "string" ? value.clipZone : null,
           },
         ]),
     );
@@ -236,14 +267,23 @@ export class SceneInteraction {
 
   syncClip() {
     const round =
-      this.template?.type === "loops" &&
-      this.template.rounds.find(({ id }) => id === this.state.roundId);
+      this.template?.type === "loops"
+        ? this.template.rounds.find(({ id }) => id === this.state.roundId)
+        : this.template?.type === "touch"
+          ? this.template.zones.find(({ id }) => id === this.state.clipZone)
+          : null;
     const actorId = round?.actorId || this.template?.actorId;
     if (!round?.clip || !actorId || this.loading) {
       this.clearClip();
       return;
     }
-    const key = JSON.stringify([this.scene.id, round.id, actorId, round.clip]);
+    const key = JSON.stringify([
+      this.scene.id,
+      round.id,
+      actorId,
+      round.clip,
+      this.state.touched?.[round.id] ?? 0,
+    ]);
     if (key !== this.clip) {
       this.clearClip();
       this.clip = key;
@@ -314,6 +354,7 @@ export class SceneInteraction {
     this.signature = null;
     this.render();
     this.syncClip();
+    this.syncTouch();
     this.changed?.();
   }
 
@@ -442,6 +483,53 @@ export class SceneInteraction {
     }
   }
 
+  // Tell the 3D view which zones the player can touch right now.
+  syncTouch() {
+    const touch =
+      this.template?.type === "touch" && this.canPlay && !this.completed
+        ? this.template
+        : null;
+    const key = touch
+      ? JSON.stringify([this.scene.id, touch.actorId, touch.zones])
+      : null;
+    if (key === this.touchKey) return;
+    this.touchKey = key;
+    this.setTouch?.(
+      touch ? { actorId: touch.actorId, zones: touch.zones } : null,
+    );
+  }
+
+  zoneDone(zone) {
+    const goal = touchGoals(this.template).find(([id]) => id === zone.id)?.[1];
+    return !!goal && (this.state.touched[zone.id] || 0) >= goal;
+  }
+
+  // kind: "tap", "drag" (from the 3D view) or "button" (panel, keyboard).
+  touchZone(id, kind = "tap") {
+    if (this.template?.type !== "touch" || !this.canPlay || this.completed)
+      return false;
+    const zone = this.template.zones.find((item) => item.id === id);
+    if (!zone) return false;
+    if (zone.effect === "grab" && kind === "tap") {
+      this.state.notice = zone.hint || this.text.needDrag;
+      this.update();
+      return false;
+    }
+    const goals = touchGoals(this.template);
+    const wasDone = this.zoneDone(zone);
+    this.state.touched[id] = (this.state.touched[id] || 0) + 1;
+    this.state.clipZone = id;
+    this.state.notice = zone.text || null;
+    if (!wasDone && this.zoneDone(zone)) {
+      const done = goals.filter(([key, goal]) => (this.state.touched[key] || 0) >= goal).length;
+      const heat = safeNumber(this.scene.heat);
+      this.progress(done >= goals.length ? 100 : 100 / goals.length, heat, {
+        text: zone.text,
+      });
+    } else this.update();
+    return true;
+  }
+
   failAnswer() {
     this.state.notice = this.template.wrongText || this.text.wrong;
     this.update();
@@ -476,6 +564,7 @@ export class SceneInteraction {
         : null,
       type === "ordered" ? this.sequencePosition() : null,
       type === "timed" ? this.observing() : null,
+      type === "touch" ? this.state.touched : null,
       eligible.map(({ id }) => id),
     ]);
     if (this.signature === key && this.panel?.parentElement === this.host) {
@@ -501,6 +590,7 @@ export class SceneInteraction {
     if (type === "loops") this.renderLoops(panel);
     if (type === "ordered") this.renderOrdered(panel);
     if (type === "timed") this.renderTimed(panel);
+    if (type === "touch") this.renderTouch(panel);
     if (this.state.notice && type !== "dialogue") {
       const notice = element("p", "notice", this.state.notice);
       notice.setAttribute("role", "status");
@@ -633,6 +723,31 @@ export class SceneInteraction {
       buttons.append(
         this.optionButton(item, () => this.chooseTimed(item.id), !this.canPlay),
       );
+    panel.append(buttons);
+  }
+
+  renderTouch(panel) {
+    const goals = touchGoals(this.template);
+    const done = goals.filter(
+      ([id, goal]) => (this.state.touched[id] || 0) >= goal,
+    ).length;
+    const count = element("p", "count", `${done} / ${goals.length}`);
+    count.setAttribute("aria-label", `${this.text.zones} · ${count.textContent}`);
+    panel.append(count);
+    if (this.completed) return;
+    panel.append(element("p", "clue", this.text.touchHint));
+    const buttons = element("div", "choices");
+    buttons.classList.add("scene-interaction-zones");
+    for (const zone of this.template.zones) {
+      const option = this.optionButton(
+        zone,
+        () => this.touchZone(zone.id, "button"),
+        !this.canPlay,
+      );
+      option.dataset.effect = zone.effect === "grab" ? "grab" : "poke";
+      option.dataset.completed = String(this.zoneDone(zone));
+      buttons.append(option);
+    }
     panel.append(buttons);
   }
 

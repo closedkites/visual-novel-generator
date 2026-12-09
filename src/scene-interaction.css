@@ -222,3 +222,27 @@
     min-width: min(100%, 43px);
   }
 }
+
+/* Touch template: hand cursor that follows the finger on the character */
+.soft-hand {
+  position: absolute;
+  z-index: 6;
+  pointer-events: none;
+  font-size: 34px;
+  line-height: 1;
+  transform: translate(-30%, -20%);
+  filter: drop-shadow(0 2px 3px rgb(0 0 0 / 45%));
+  transition: transform 0.08s ease-out;
+}
+.soft-hand[data-state="grab"] {
+  transform: translate(-40%, -40%) scale(1.1);
+}
+.scene-interaction-zones button[data-completed="true"] {
+  opacity: 0.7;
+}
+.scene-interaction-zones button[data-completed="true"]::after {
+  content: " ✓";
+}
+.scene-interaction-zones button[data-effect="grab"]::before {
+  content: "✋ ";
+}

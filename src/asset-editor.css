@@ -110,7 +110,7 @@ dialog.assetEditor:not([open]) {
 }
 .aeTabs {
   display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  grid-template-columns: repeat(5, 1fr);
   gap: 4px;
   padding: 10px;
   border-bottom: 1px solid var(--line);
@@ -318,4 +318,57 @@ dialog.assetEditor:not([open]) {
 }
 .aeRow .vnField {
   flex: 1 1 110px;
+}
+
+/* Đàn hồi (soft body) tab */
+.aeSoftList {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.aeSoftList button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 36px;
+}
+.aeSoftDot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  background: #f2a07b;
+}
+.aeSoftDot[data-type="cloth"] {
+  background: #6fb7ff;
+}
+.aeSoftDot[data-type="hair"] {
+  background: #e6d36b;
+}
+.aeSoftAxes {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 6px;
+}
+.aeSoftRange output {
+  float: right;
+  font-variant-numeric: tabular-nums;
+  opacity: 0.8;
+}
+.aeSoftRange input[type="range"] {
+  width: 100%;
+  min-height: 28px;
+}
+.aeView canvas {
+  touch-action: none;
+}
+.aeSoftSwatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  vertical-align: middle;
+  border: 1px solid var(--line);
 }

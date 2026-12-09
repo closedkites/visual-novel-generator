@@ -127,6 +127,27 @@ Giới hạn hiện tại:
 - Video → chuyển động chỉ lấy một người, không có ngón tay và biểu cảm mặt. Từ một camera, chuyển động tiến/lùi về phía máy ước lượng kém. FlowHMR (mô hình 0,46 tỷ tham số) không chạy được trong trình duyệt: chạy nó ngoài rồi nhập BVH.
 - Ghép đầu hợp nhất khi hai nhân vật cùng phong cách. Đầu có trọng số da lạ có thể cần chỉnh vị trí cắt.
 
+## Đàn hồi da, vải, tóc và mẫu Chạm & tương tác
+
+**Asset editor → tab Đàn hồi** đánh dấu vùng sẽ nảy, đung đưa và kéo được bằng tay khi nhân vật chạy animation, trong mọi scene dùng asset đó.
+
+1. Bấm **＋ Da**, **＋ Vải** hoặc **＋ Tóc**, rồi bấm lên đúng chất liệu trên mô hình (váy, tóc, ngực…) để đặt tâm vùng. Hoặc bấm **Gợi ý vùng tự động** để thêm tóc, ngực và vạt váy cho nhân vật đứng.
+2. Studio nhớ màu chỗ vừa bấm. Khi bật **Chỉ lấy phần cùng màu với điểm đã bấm**, chỉ phần cùng màu trong hộp chuyển động. Ví dụ, váy hồng chuyển động mà đùi nằm trong cùng hộp vẫn đứng yên. Tăng **Độ lệch màu cho phép** nếu vải có hoa văn và bị bỏ sót, giảm nếu da bị kéo theo.
+3. Chỉnh **Cỡ X/Y/Z**, **Độ cứng** (da săn hay mềm), **Giảm chấn** (nảy lâu hay tắt nhanh), **Trọng lực** (tóc, váy rủ theo khi nhân vật nằm hoặc nghiêng), **Biên độ** và **Số điểm điều khiển**.
+4. Kéo trên mô hình để thử bằng “tay”; chạm nhẹ để nảy. **Lắc thử** rung mọi vùng; chọn một clip ở **Phát animation để xem** để xem vùng chuyển động theo động tác.
+5. **Lưu vào asset này**.
+
+Da và vải nảy khi cơ thể chuyển động hoặc dừng đột ngột. Vải và tóc được ghim ở mép trên, phần dưới đung đưa. Cách giải dựa trên ý tưởng của [NeDO](https://github.com/zhojyu/nedo): mỗi khung hình tìm vị trí cân bằng giữa quán tính, độ đàn hồi và lực kéo về cơ thể. Studio chỉ mô phỏng vài chục điểm điều khiển mỗi vùng để chạy mượt trên điện thoại.
+
+**＋ Thêm scene → Chạm & tương tác nhân vật** tạo một Game scene có ba vùng chạm trên nhân vật: **Tóc** và **Vạt áo** (giữ và kéo bằng tay), **Vai** (chạm nhẹ). Khi chơi, ngón tay hoặc chuột hiện biểu tượng bàn tay, vùng được kéo co giãn rồi bật về chỗ cũ, và nhân vật phát animation của vùng đó. Chạm đủ mọi vùng thì scene hoàn thành. Các nút bên dưới khung hình làm thay thao tác chạm, dùng được bằng bàn phím.
+
+Trong **Luật scene → Chỉnh mẫu tương tác**, mỗi vùng chạm có tên, cách tương tác, hiệu ứng đàn hồi (da, vải, tóc hoặc không), animation, số lần chạm cần và lời phản hồi. Vị trí tính theo khung bao của nhân vật (0 đến 1), nên mẫu hợp với nhiều nhân vật. Nếu asset đã có vùng đàn hồi riêng, chọn **Dùng vùng đàn hồi của asset**.
+
+Giới hạn:
+
+- Model AI (Meshy, Tripo…) thường dính da và quần áo thành một khối. Lọc theo màu tách được phần lớn, nhưng mép váy sát đùi có thể kéo nhẹ cả da.
+- Bóng đổ vẫn theo dáng gốc, chưa theo vùng đang đung đưa. Vải chưa va chạm với chân.
+
 ## Camera vào cảnh và chỉnh bộ phận GLB
 
 Trong **Game scene**, chọn một đối tượng trong cây hoặc khung 3D. Mục **Chuyển động khi vào Game scene** cho phép chọn sáu mẫu camera, mục tiêu và thời lượng. Mẫu chớp máy ảnh có thêm số lần chớp. Bấm **Xem thử camera** để xem bố cục hoặc **Chơi thử scene** để thử lúc vào cảnh.
