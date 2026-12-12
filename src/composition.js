@@ -131,8 +131,11 @@ export function duplicate(s, name) {
       c.objects,
     );
   }
-  if (c.cameraFx)
-    remapCameraFx(c, new Map(s.objects.map((o, i) => [o.id, c.objects[i].id])));
+  const ids = new Map(s.objects.map((o, i) => [o.id, c.objects[i].id]));
+  for (const object of c.objects)
+    for (const pin of object.ikPins || [])
+      if (pin.attach && ids.has(pin.attach.object)) pin.attach.object = ids.get(pin.attach.object);
+  if (c.cameraFx) remapCameraFx(c, ids);
   return c;
 }
 export function durationOf(a, clip) {

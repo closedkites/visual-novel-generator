@@ -2285,3 +2285,7 @@ dialog:has(#liveTimeline)::backdrop { background:#10171c30; }
   color: #8a949c;
   text-align: left;
 }
+.contactTools { display: grid; gap: 7px; padding: 10px 0; }
+.contactTools label { margin: 0; }
+.contactTools .row { flex-wrap: wrap; gap: 5px; }
+.contactTools button { flex: auto; }

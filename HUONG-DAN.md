@@ -76,11 +76,16 @@ Bạn vẫn chọn được đối tượng đã khoá từ cây đối tượng
 4. Giữ **Ctrl/⌘** khi kéo chấm trắng để chỉnh khớp vĩnh viễn trên nền animation (ví dụ cúi đầu thấp hơn trong suốt clip).
 5. Danh sách điểm tiếp xúc trong tab **Đối tượng** cho phép tắt tạm hoặc xoá từng điểm. **Xoá mọi điểm tiếp xúc** và **Đặt lại khớp** đưa nhân vật về đúng animation gốc.
 
+**Tương tác hai nhân vật.** Đặt hai nhân vật có rig trong cùng scene. Chọn nhân vật thứ nhất, mở **Đối tượng → Tương tác với**, chọn người thứ hai và bấm **Nắm tay** hoặc **Đặt tay lên vai**. Bỏ chọn **Tự đưa nhân vật đang chọn lại gần** để giữ vị trí đã dàn dựng. Nếu tay không với tới, đưa hai người lại gần hơn. Khi nhân đôi cả scene, các điểm ghim trỏ tới đúng cặp mới.
+
+**Chỉnh hình dạng.** Trong cửa sổ chỉnh bộ phận, chọn **Theo trọng số xương**, rồi bấm lên tay hoặc chân. Xem tên xương và vùng được tô trước khi uốn. Dùng **Khoanh vùng nhỏ** cho chi tiết cần chỉnh riêng hoặc mô hình chưa có rig.
+
 ## Asset editor: kích thước, rig, animation
 
 Mở bằng cách bấm chuột phải lên asset trong thư viện → **Mở Asset editor**, hoặc nút **Asset editor** trong tab **Đối tượng**. Trình chỉnh có thước đo chiều cao và mũi tên hướng mặt. Nó còn có **asset tham chiếu**: người mẫu chuẩn (chỉnh được chiều cao) hoặc một nhân vật khác trong project, đặt cạnh hoặc chồng lên để so tỷ lệ và vị trí khớp.
 
 - **Kích thước**: nhập chiều cao mong muốn (m) hoặc tỷ lệ, xoay để nhân vật quay mặt theo mũi tên, đặt chân chạm sàn. Mô hình xuất từ phần mềm khác thường sai đơn vị (quá to hoặc quá nhỏ). Studio cảnh báo khi kích thước bất thường. Bấm **Khớp với tham chiếu** để đưa mô hình về cùng chiều cao với asset tham chiếu, rồi chỉnh lại nếu cần.
+- **Rig → Tô trọng số theo xương** dùng sau khi gắn xương hoặc với GLB đã có rig. Chọn xương, cỡ cọ và trọng số, bấm lên bề mặt để chỉnh. Xanh đậm tương ứng 0%, đỏ tương ứng 100%. Studio tự phân bổ phần còn lại cho các xương khác. Dùng **Hoàn tác nét** nếu tô nhầm. Tắt chế độ tô và phát một clip có gập khớp để kiểm tra trước khi lưu.
 - **Rig**, với mô hình tĩnh:
   1. Bấm **Tự động rig**. Studio ước lượng vị trí các khớp (cổ, vai, khuỷu, cổ tay, hông, gối, cổ chân) từ hình dáng mô hình. Chế độ này chỉ dành cho nhân vật dạng người.
   2. Kéo các chấm khớp để chỉnh cho khớp thật với cơ thể. Bật **Đối xứng trái/phải** để chỉnh một bên là bên kia chạy theo. So với người mẫu tham chiếu để biết vị trí đúng.
@@ -102,7 +107,8 @@ Mở bằng cách bấm chuột phải lên asset trong thư viện → **Mở A
   - **Ghim** tay/chân (chấm đỏ) để giữ chúng đứng yên khi kéo chỗ khác. Ví dụ ghim hai chân rồi kéo hông xuống là ngồi xổm.
   - **Xoay khớp**: bấm một chấm rồi xoay riêng khớp đó.
   - **Về dáng gốc** đưa về tư thế rest. **Lấy dáng** chép dáng của một clip tại giây bất kỳ để chỉnh tiếp.
-  - **Pose khoá**: thêm Pose 1 (dáng gốc), Pose 2, 3, 4… kèm thời điểm (giây). Bấm ● để nạp lại một pose, ⟳ để ghi đè bằng dáng đang chỉnh.
+  - **Thư viện dáng** lưu từng dáng theo asset. Bấm **Lưu dáng hiện tại**, đặt tên, rồi tạo thêm dáng khác hoặc **Lưu dáng đối xứng**. Ví dụ lấy dáng từ clip đi bộ ở giây 0,32 rồi lưu thêm dáng đổi bên.
+  - **Chuỗi animation** dùng lại dáng theo thứ tự bạn chọn. Chọn dáng, bấm **Thêm dáng đã chọn vào chuỗi**, làm tương tự cho dáng tiếp theo, chỉnh mốc giây và thứ tự. Cần ít nhất hai dáng khác nhau. Lưu asset sau khi tạo clip để dùng ở các scene khác.
   - **Tạo animation tại chỗ**: chọn cách chuyển (**Êm**, **Liền mạch**, **Đều**), **Lặp lại** để quay về pose 1, **Tại chỗ** để hông không trôi ngang (vẫn lên xuống được). **Xem thử** rồi **Tạo clip**.
 - **Cắt clip**: nút ✂ cạnh mỗi clip cắt một đoạn (từ giây … đến giây …) thành clip mới, kể cả clip mặt.
 - **Animation**: thêm động tác từ **Thư viện animation**, gồm các động tác có sẵn (đứng thở, đi bộ, vẫy tay, gật đầu, vỗ tay, reo, ngồi, chỉ tay), clip của các nhân vật có rig khác trong project, và tệp GLB animation nhập thêm (ví dụ tải từ Mixamo). Studio chuyển động tác giữa các rig khác kích thước và khác tư thế gốc (T-pose/A-pose), giữ cả hướng hông và ngực. Nhờ vậy động tác nằm, lăn hay quay người vẫn đúng.
@@ -131,10 +137,10 @@ Giới hạn hiện tại:
 
 **Asset editor → tab Đàn hồi** đánh dấu vùng sẽ nảy, đung đưa và kéo được bằng tay khi nhân vật chạy animation, trong mọi scene dùng asset đó.
 
-1. Bấm **＋ Da**, **＋ Vải** hoặc **＋ Tóc**, rồi bấm lên đúng chất liệu trên mô hình (váy, tóc, ngực…) để đặt tâm vùng. Hoặc bấm **Gợi ý vùng tự động** để thêm tóc, ngực và vạt váy cho nhân vật đứng.
-2. Studio nhớ màu chỗ vừa bấm. Khi bật **Chỉ lấy phần cùng màu với điểm đã bấm**, chỉ phần cùng màu trong hộp chuyển động. Ví dụ, váy hồng chuyển động mà đùi nằm trong cùng hộp vẫn đứng yên. Tăng **Độ lệch màu cho phép** nếu vải có hoa văn và bị bỏ sót, giảm nếu da bị kéo theo.
-3. Chỉnh **Cỡ X/Y/Z**, **Độ cứng** (da săn hay mềm), **Giảm chấn** (nảy lâu hay tắt nhanh), **Trọng lực** (tóc, váy rủ theo khi nhân vật nằm hoặc nghiêng), **Biên độ** và **Số điểm điều khiển**.
-4. Kéo trên mô hình để thử bằng “tay”; chạm nhẹ để nảy. **Lắc thử** rung mọi vùng; chọn một clip ở **Phát animation để xem** để xem vùng chuyển động theo động tác.
+1. Bấm **＋ Da**, **＋ Vải** hoặc **＋ Tóc**, rồi kéo cọ trực tiếp trên bề mặt. Bật **Hiện vùng chọn**, chỉnh **Cỡ cọ**, dùng **Tô thêm**, **Tẩy** hoặc **Hoàn tác nét** để sửa. Dùng **Xoay góc nhìn** để tô cả phía sau.
+2. **Gợi ý vùng** tạo vùng dạng hộp cho nhân vật đứng. Chỉnh tâm và kích thước hộp để giới hạn vùng tác động. Nếu có nhiều lớp chồng nhau, thử tạo vùng bằng cọ.
+3. Mở **Thông số chuyển động** để chỉnh độ cứng, giảm chấn, trọng lực và biên độ. Với tóc hoặc vải, kiểm tra cả phần mép trên khi nhân vật đổi hướng.
+4. Bấm **Thử kéo** rồi kéo trên mô hình, hoặc **Lắc thử**. Chọn một clip ở **Phát animation để xem** để kiểm tra theo chuyển động.
 5. **Lưu vào asset này**.
 
 Da và vải nảy khi cơ thể chuyển động hoặc dừng đột ngột. Vải và tóc được ghim ở mép trên, phần dưới đung đưa. Cách giải dựa trên ý tưởng của [NeDO](https://github.com/zhojyu/nedo): mỗi khung hình tìm vị trí cân bằng giữa quán tính, độ đàn hồi và lực kéo về cơ thể. Studio chỉ mô phỏng vài chục điểm điều khiển mỗi vùng để chạy mượt trên điện thoại.
@@ -230,6 +236,8 @@ Dùng **Chơi thử** để chạy từ scene đầu và **Về biên tập** đ
 
 ## Lưu và dùng trong game khác
 
+Trong tab **Game scene**, chọn thẻ scene rồi chọn **Xuất → Scene đang chọn · HTML** để chơi từ chính scene đó. Bản này đi theo các nhánh hội thoại có đích cụ thể. Muốn chơi liên tiếp theo thứ tự các thẻ, hãy xuất cả chuỗi. Bản HTML giữ clip đã tạo. Để chỉnh tiếp thư viện dáng, hãy giữ cả bản JSON.
+
 **Xuất → Project JSON** tạo bản sao chỉnh sửa được, gồm GLB, chuỗi clip, đối tượng, UI, media, thoại và quy tắc. Dùng **Mở dự án** để nạp lại. Bản tự lưu dùng IndexedDB của trình duyệt. Hãy xuất JSON khi cần chuyển máy hoặc sao lưu.
 
 ### Bản online và bản trên máy
@@ -239,7 +247,7 @@ Bản online (https://closedkites.github.io/visual-novel-generator/) và tệp *
 - Project nhiều model lớn (ví dụ 5 model 100–190 MB, khoảng 800 MB) vẫn xuất và nhập JSON được.
 - Lần nhập GLB đầu tiên, Studio xin trình duyệt giữ dữ liệu lâu dài. Không có quyền này, Safari có thể xoá dữ liệu của trang sau 7 ngày không mở, Chrome và Firefox có thể xoá khi ổ đĩa đầy. Vẫn nên xuất JSON định kỳ.
 - Trước khi nhập, Studio báo nếu bộ nhớ trình duyệt không đủ chỗ.
-- Game HTML xuất ra trên khoảng 450 MB có thể không mở được trong trình duyệt. Hãy giảm dung lượng model trước khi phát hành.
+- Studio tách các tệp lớn khi nhúng vào HTML. Game hàng trăm MB vẫn có thể vượt bộ nhớ trình duyệt. Hãy thử trên thiết bị đích và giảm dung lượng model trước khi phát hành.
 - Video → chuyển động cần mạng ở lần đầu để tải MediaPipe, ở cả hai bản.
 
 ### Dùng trên điện thoại

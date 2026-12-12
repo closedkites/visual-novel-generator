@@ -30,6 +30,11 @@ const finite = (value, fallback) => (Number.isFinite(value) ? value : fallback);
 const lerp = (a, b, t) => a + (b - a) * t;
 const validPoint = (value) => Array.isArray(value) && value.length === 3 && value.every(Number.isFinite);
 
+function readStroke(raw) {
+  if (!raw || typeof raw.mesh !== "string" || !raw.mesh || !Number.isInteger(raw.vertex) || raw.vertex < 0 || !(raw.radius > 0) || !Number.isFinite(raw.radius)) return null;
+  return { mesh: raw.mesh, vertex: raw.vertex, radius: raw.radius, ...(raw.erase ? { erase: true } : {}) };
+}
+
 // Normalise one region read from project data. Returns null when unusable.
 export function readSoftRegion(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -56,6 +61,7 @@ export function readSoftRegion(raw) {
     ...(validPoint(raw.colorFrom) ? { colorFrom: [...raw.colorFrom] } : {}),
     colorTolerance: clamp(finite(raw.colorTolerance, 0.1), 0.02, 0.6),
     ...(typeof raw.mesh === "string" && raw.mesh ? { mesh: raw.mesh } : {}),
+    ...(Array.isArray(raw.strokes) ? { strokes: raw.strokes.map(readStroke).filter(Boolean) } : {}),
     enabled: raw.enabled !== false,
   };
 }
@@ -161,6 +167,10 @@ export class SoftSolver {
       this.neighbours[b].push(a);
     }
     this.grab = null;
+    this.prediction = new Float64Array(total * 3);
+    this.start = new Float64Array(total * 3);
+    this.interpolated = new Float64Array(total * 3);
+    this.gradient = new Float64Array(3);
     this.iterations = 6;
   }
 
@@ -179,13 +189,13 @@ export class SoftSolver {
 
   // Pull particles near `point` toward a moving target (a finger).
   startGrab(point, radius) {
-    const weights = [];
+    const weights = new Map();
     for (let i = 0; i < this.count; i++) {
       const dx = this.x[i * 3] - point[0], dy = this.x[i * 3 + 1] - point[1], dz = this.x[i * 3 + 2] - point[2];
       const d = Math.sqrt(dx * dx + dy * dy + dz * dz);
-      if (d < radius) weights.push([i, (1 - d / radius) ** 2, [dx, dy, dz]]);
+      if (d < radius) weights.set(i, [(1 - d / radius) ** 2, [dx, dy, dz]]);
     }
-    if (!weights.length) return false;
+    if (!weights.size) return false;
     this.grab = { weights, target: [...point] };
     return true;
   }
@@ -224,11 +234,9 @@ export class SoftSolver {
     const { x, v, anchor, previousAnchor, pins, neighbours } = this;
     const n = this.count;
     const inertia = 1 / (h * h);
-    const y = new Float64Array(n * 3);
-    const start = new Float64Array(n * 3);
-    const a = new Float64Array(n * 3);
+    const { prediction: y, start, interpolated: a, gradient } = this;
     const grabK = 400;
-    const grabbed = new Map(this.grab?.weights.map(([i, w, offset]) => [i, [w, offset]]) ?? []);
+    const grabbed = this.grab?.weights;
     for (let s = 0; s < substeps; s++) {
       const t = (s + 1) / substeps;
       for (let i = 0; i < n * 3; i++) a[i] = lerp(previousAnchor[i], anchor[i], t);
@@ -243,7 +251,6 @@ export class SoftSolver {
         for (let i = 0; i < n; i++) {
           const kp = pin * pins[i];
           let hessian = inertia + kp;
-          const gradient = [0, 0, 0];
           for (let c = 0; c < 3; c++) {
             const k = i * 3 + c;
             gradient[c] = inertia * (x[k] - y[k]) + kp * (x[k] - a[k]);
@@ -253,7 +260,7 @@ export class SoftSolver {
             for (let c = 0; c < 3; c++)
               gradient[c] += edge * ((x[i * 3 + c] - x[j * 3 + c]) - (a[i * 3 + c] - a[j * 3 + c]));
           }
-          const held = grabbed.get(i);
+          const held = grabbed?.get(i);
           if (held) {
             const kg = grabK * held[0];
             hessian += kg;

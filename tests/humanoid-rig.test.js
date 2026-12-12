@@ -11,7 +11,9 @@ import {
   faceOnlyClips,
   missingCore,
   rigBones,
+  templateJoints,
 } from "../src/humanoid.js";
+import { setBindPose, transferRig } from "../src/rig-transfer.js";
 import { retargetClip } from "../src/retarget.js";
 import { bakeStaticMeshes, bindAutoRig, estimateJoints } from "../src/auto-rig.js";
 
@@ -227,4 +229,79 @@ test("faceOnlyClips nhận ra clip chỉ đổi biểu cảm", () => {
   const face = new T.AnimationClip("Cười", 1, [new T.NumberKeyframeTrack("Face.morphTargetInfluences[0]", [0, 1], [0, 1])]);
   const walk = new T.AnimationClip("Đi", 1, [new T.QuaternionKeyframeTrack("Hips.quaternion", [0, 1], [0, 0, 0, 1, 0, 0, 0, 1])]);
   assert.deepEqual(faceOnlyClips([face, walk]), ["Cười"]);
+});
+
+test("auto-rig keeps coincident vertices on different materials together", () => {
+  const joints = templateJoints();
+  const geometry = (vertices) => new T.BufferGeometry().setAttribute("position", new T.Float32BufferAttribute(vertices, 3));
+  const material = new T.MeshBasicMaterial();
+  const seam = [0.22, 1.38, 0.02];
+  const parts = [
+    { geometry: geometry([...seam, 0.12, 1.2, 0.01, 0.07, 1.4, 0.01]), material },
+    { geometry: geometry([...seam, 0.41, 1.37, 0.01, 0.45, 1.42, 0.01]), material },
+  ];
+  const rig = bindAutoRig(parts, joints);
+  const [a, b] = rig.children.filter((node) => node.isSkinnedMesh);
+  const first = (attr) => Array.from(attr.array.slice(0, 4));
+  assert.deepEqual(first(a.geometry.attributes.skinIndex), first(b.geometry.attributes.skinIndex));
+  assert.deepEqual(first(a.geometry.attributes.skinWeight), first(b.geometry.attributes.skinWeight));
+  assert.ok(Math.abs(first(a.geometry.attributes.skinWeight).reduce((sum, weight) => sum + weight, 0) - 1) < 1e-6);
+  rig.getObjectByName("LeftArm").rotation.z = 0.8;
+  rig.updateMatrixWorld(true);
+  assert.ok(a.getVertexPosition(0, new T.Vector3()).distanceTo(b.getVertexPosition(0, new T.Vector3())) < 1e-7);
+});
+
+test("rig transfer preserves exact matches and restores bind pose with an offset mesh", () => {
+  const makeGeometry = () => new T.BufferGeometry()
+    .setAttribute("position", new T.Float32BufferAttribute([0, 0, 0, 0.002, 0, 0, 0.001, 0.02, 0, 0, 1, 0, 0.002, 1, 0, 0.001, 0.98, 0], 3));
+  const hips = new T.Bone();
+  hips.name = "Hips";
+  const head = new T.Bone();
+  head.name = "Head";
+  head.position.y = 0.9;
+  hips.add(head);
+  const sourceGeometry = makeGeometry()
+    .setAttribute("skinIndex", new T.Uint16BufferAttribute([1, 0, 0, 0, ...new Array(20).fill(0)], 4))
+    .setAttribute("skinWeight", new T.Float32BufferAttribute(Array.from({ length: 24 }, (_, i) => +(i % 4 === 0)), 4));
+  const material = new T.MeshBasicMaterial();
+  const mesh = new T.SkinnedMesh(sourceGeometry, material);
+  const source = new T.Group().add(hips, mesh);
+  mesh.position.x = 2;
+  source.updateMatrixWorld(true);
+  mesh.bind(new T.Skeleton([hips, head]));
+  hips.position.y = 0.4;
+  head.position.y = 0.5;
+  setBindPose(source);
+  assert.ok(hips.position.length() < 1e-7);
+  assert.ok(Math.abs(head.position.y - 0.9) < 1e-7);
+  const target = new T.Mesh(makeGeometry(), material);
+  target.position.x = 2;
+  const parts = bakeStaticMeshes(new T.Group().add(target));
+  const result = transferRig(parts, { root: source, map: { Hips: "Hips", Head: "Head" } });
+  const copied = result.children.find((node) => node.isSkinnedMesh);
+  assert.equal(copied.skeleton.bones[copied.geometry.attributes.skinIndex.getX(0)].name, "Head");
+  assert.equal(copied.geometry.attributes.skinWeight.getX(0), 1);
+  assert.equal(copied.skeleton.bones[copied.geometry.attributes.skinIndex.getX(1)].name, "Hips");
+  assert.equal(result.userData.stats.farShare, 0);
+});
+
+test("auto-rig retains facial shape keys through baked mesh transforms", () => {
+  const geometry = new T.BufferGeometry()
+    .setAttribute("position", new T.Float32BufferAttribute([0, 1.5, 0, 0.1, 1.5, 0, 0, 1.6, 0], 3));
+  const smile = new T.Float32BufferAttribute([0.01, 0.02, 0, 0, 0, 0, 0, 0, 0], 3);
+  smile.name = "Smile";
+  geometry.morphAttributes.position = [smile];
+  geometry.morphTargetsRelative = true;
+  const source = new T.Mesh(geometry, new T.MeshBasicMaterial());
+  source.scale.set(2, 1.5, 1);
+  source.position.set(0, -0.7, 0.1);
+  source.rotation.y = 0.4;
+  source.morphTargetInfluences[0] = 0.8;
+  const group = new T.Group().add(source);
+  group.updateMatrixWorld(true);
+  const expected = source.getVertexPosition(0, new T.Vector3()).applyMatrix4(source.matrixWorld);
+  const target = bindAutoRig(bakeStaticMeshes(group), templateJoints()).children.find((node) => node.isSkinnedMesh);
+  assert.equal(target.morphTargetDictionary.Smile, 0);
+  assert.equal(target.morphTargetInfluences[0], 0.8);
+  assert.ok(target.getVertexPosition(0, new T.Vector3()).distanceTo(expected) < 1e-6);
 });

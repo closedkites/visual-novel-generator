@@ -15,9 +15,10 @@ import {
   SoftSolver,
 } from "./soft-solver.js";
 import { partRegionWeight } from "./part-region-weight.js";
+import { paintedWeights, vertexAtHit } from "./soft-body-paint.js";
 
 export const MAX_SOFT_PARTICLES = 48;
-const CACHE_KEY = "soft-body-v1";
+const CACHE_KEY = "soft-body-v2";
 const CANDIDATE_LIMIT = 3000;
 const _v = new T.Vector3();
 const _u = new T.Vector3();
@@ -164,16 +165,8 @@ export function surfaceColor(mesh, vertex) {
 
 // Colour of the surface under a raycast hit (nearest corner of the face).
 export function hitColor(hit) {
-  const { object, face } = hit;
-  if (!object?.geometry || !face) return null;
-  const candidates = [face.a, face.b, face.c];
-  const local = object.worldToLocal(hit.point.clone());
-  let best = candidates[0], distance = Infinity;
-  for (const vertex of candidates) {
-    const d = _v.fromBufferAttribute(object.geometry.getAttribute("position"), vertex).distanceToSquared(local);
-    if (d < distance) [best, distance] = [vertex, d];
-  }
-  return surfaceColor(object, best);
+  const vertex = vertexAtHit(hit);
+  return vertex === null ? null : surfaceColor(hit.object, vertex);
 }
 
 // sRGB (0..1) → CIE Lab. Baked shading changes lightness far more than hue,
@@ -252,16 +245,21 @@ export function resolveRegionBox(region, bounds) {
 // Region weight with the falloff band outside the box, so surface vertices
 // lying exactly on the box (common with "bounds" regions) still move fully.
 export function softRegionWeight(point, region, resolved) {
-  const pad = resolved.size.map((value) => value * region.falloff);
-  const size = resolved.size.map((value, axis) => value + 2 * pad[axis]);
-  return partRegionWeight(point, boxOf({ center: resolved.center, size }), region.falloff / (1 + 2 * region.falloff), size);
+  return boxWeight(region, resolved)(point);
+}
+
+function boxWeight(region, resolved) {
+  const size = resolved.size.map((value) => value * (1 + 2 * region.falloff));
+  const box = boxOf({ center: resolved.center, size });
+  const falloff = region.falloff / (1 + 2 * region.falloff);
+  return (point) => partRegionWeight(point, box, falloff, size);
 }
 
 export function boxOf({ center, size }) {
   return new T.Box3().setFromCenterAndSize(new T.Vector3().fromArray(center), new T.Vector3().fromArray(size));
 }
 
-function patchMaterial(material, uniform) {
+function patchMaterial(material, uniform, preview) {
   if (!material || material.isShaderMaterial) return material;
   const patched = material.clone();
   patched.onBeforeCompile = (shader) => {
@@ -269,12 +267,16 @@ function patchMaterial(material, uniform) {
     shader.vertexShader = shader.vertexShader
       .replace(
         "#include <common>",
-        `#include <common>\nattribute vec4 softIndex;\nattribute vec4 softWeight;\nuniform vec3 softOffsets[${MAX_SOFT_PARTICLES}];`,
+        `#include <common>\nattribute vec4 softIndex;\nattribute vec4 softWeight;\nattribute float softMask;\nvarying float vSoftMask;\nuniform vec3 softOffsets[${MAX_SOFT_PARTICLES}];`,
       )
       .replace(
         "#include <skinning_vertex>",
-        "#include <skinning_vertex>\n\ttransformed += softOffsets[ int( softIndex.x ) ] * softWeight.x + softOffsets[ int( softIndex.y ) ] * softWeight.y + softOffsets[ int( softIndex.z ) ] * softWeight.z + softOffsets[ int( softIndex.w ) ] * softWeight.w;",
+        "#include <skinning_vertex>\n\tvSoftMask = softMask;\n\ttransformed += softOffsets[ int( softIndex.x ) ] * softWeight.x + softOffsets[ int( softIndex.y ) ] * softWeight.y + softOffsets[ int( softIndex.z ) ] * softWeight.z + softOffsets[ int( softIndex.w ) ] * softWeight.w;",
       );
+    shader.uniforms.softPreview = preview;
+    shader.fragmentShader = shader.fragmentShader
+      .replace("#include <common>", "#include <common>\nvarying float vSoftMask;\nuniform vec3 softPreview;")
+      .replace("#include <opaque_fragment>", "outgoingLight = mix(outgoingLight, softPreview, 0.65 * vSoftMask);\n#include <opaque_fragment>");
   };
   patched.customProgramCacheKey = () => CACHE_KEY;
   return patched;
@@ -282,7 +284,7 @@ function patchMaterial(material, uniform) {
 
 // A light copy that shares every attribute with the source but adds ours, so
 // instances of the same asset never fight over shared geometry.
-function wrapGeometry(source, index, weight) {
+function wrapGeometry(source, index, weight, mask) {
   const geometry = new T.BufferGeometry();
   for (const [name, attribute] of Object.entries(source.attributes)) geometry.setAttribute(name, attribute);
   geometry.setIndex(source.index);
@@ -295,6 +297,7 @@ function wrapGeometry(source, index, weight) {
   geometry.name = source.name;
   geometry.setAttribute("softIndex", index);
   geometry.setAttribute("softWeight", weight);
+  geometry.setAttribute("softMask", mask);
   geometry.userData.softSource = source;
   return geometry;
 }
@@ -319,10 +322,11 @@ export class SoftBodyRig {
     this.rest = rest;
     this.bounds = restBounds(rest);
     let used = 0;
-    for (const region of this.regions) {
+    for (const [regionIndex, region] of this.regions.entries()) {
       if (used >= MAX_SOFT_PARTICLES - 2) break;
       const resolved = resolveRegionBox(region, this.bounds);
-      const box = boxOf(resolved);
+      const weight = boxWeight(region, resolved);
+      const paintedBox = new T.Box3();
       let color = region.color || null;
       let onlyMesh = region.mesh ? rest.find(({ mesh }) => mesh.name === region.mesh)?.mesh ?? null : null;
       if (!color && region.colorFrom) {
@@ -337,16 +341,22 @@ export class SoftBodyRig {
       for (const [meshIndex, entry] of rest.entries()) {
         if (onlyMesh && entry.mesh !== onlyMesh) continue;
         const { positions, count } = entry;
-        const match = color ? this.colorWeights(entry, region, resolved, color) : null;
-        if (match) matches.set(entry.mesh, match);
+        const mask = region.strokes ? paintedWeights(entry, region.strokes, region.falloff) : new Float32Array(count);
+        if (!mask) continue;
+        const match = !region.strokes && color ? this.colorWeights(entry, region, weight, color) : null;
+        matches.set(entry.mesh, mask);
         for (let i = 0; i < count; i++) {
-          if (match && match[i] < 0.9) continue;
           _v.set(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
-          if (softRegionWeight(_v, region, resolved) <= 0.5) continue;
-          candidates.push(meshIndex, i);
+          if (!region.strokes) mask[i] = weight(_v) * (match?.[i] ?? 1);
+          else if (mask[i] > 0) paintedBox.expandByPoint(_v);
+          if (mask[i] > 0.5) candidates.push(meshIndex, i);
         }
       }
       if (candidates.length < 6) continue;
+      if (!paintedBox.isEmpty()) {
+        resolved.center = paintedBox.getCenter(_v).toArray();
+        resolved.size = paintedBox.getSize(_v).toArray().map((length) => Math.max(length, 0.0001));
+      }
       const stride = Math.max(1, Math.floor(candidates.length / 2 / CANDIDATE_LIMIT));
       const refs = [];
       const points = [];
@@ -362,7 +372,8 @@ export class SoftBodyRig {
         const d = (points[k * 3] - resolved.center[0]) ** 2 + (points[k * 3 + 1] - resolved.center[1]) ** 2 + (points[k * 3 + 2] - resolved.center[2]) ** 2;
         if (d < nearest) [nearest, first] = [d, k];
       }
-      const budget = Math.min(region.particles, MAX_SOFT_PARTICLES - used);
+      const left = MAX_SOFT_PARTICLES - used;
+      const budget = Math.min(region.particles, Math.max(3, Math.floor(left / (this.regions.length - regionIndex))));
       const chosen = farthestPoints(points, budget, first);
       if (chosen.length < 3) continue;
       const particleRest = new Float64Array(chosen.length * 3);
@@ -370,10 +381,8 @@ export class SoftBodyRig {
       const sources = chosen.map((k) => ({ mesh: rest[refs[k][0]].mesh, index: refs[k][1] }));
       const group = {
         region,
-        color,
-        onlyMesh,
         matches,
-        box,
+        box: boxOf(resolved),
         resolved,
         sources,
         rest: particleRest,
@@ -413,12 +422,12 @@ export class SoftBodyRig {
   // Per-vertex "same material" weight inside a region, smoothed over the
   // mesh so single texels that happen to match (a pink pixel on a thigh)
   // do not tear off as spikes.
-  colorWeights(entry, region, resolved, color) {
+  colorWeights(entry, region, weight, color) {
     const { positions, count, mesh } = entry;
     let match = new Float32Array(count);
     for (let i = 0; i < count; i++) {
       _v.set(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
-      if (softRegionWeight(_v, region, resolved) > 0) match[i] = colorMatch(this.colorOf(entry, i), color, region.colorTolerance);
+      if (weight(_v) > 0) match[i] = colorMatch(this.colorOf(entry, i), color, region.colorTolerance);
     }
     const index = mesh.geometry.index;
     const triangles = index ? index.count : count;
@@ -475,10 +484,7 @@ export class SoftBodyRig {
       _v.set(positions[i * 3], positions[i * 3 + 1], positions[i * 3 + 2]);
       slots.length = 0;
       for (const group of this.groups) {
-        if (group.onlyMesh && group.onlyMesh !== mesh) continue;
-        let r = softRegionWeight(_v, group.region, group.resolved);
-        if (r <= 0) continue;
-        if (group.color) r *= group.matches.get(mesh)?.[i] ?? 0;
+        const r = group.matches.get(mesh)?.[i] ?? 0;
         if (r <= 0) continue;
         // Inverse distance blend of the three nearest particles.
         const near = [];
@@ -503,22 +509,50 @@ export class SoftBodyRig {
     }
     if (!bound) return;
     const uniform = { value: Array.from({ length: MAX_SOFT_PARTICLES }, () => new T.Vector3()) };
+    const preview = { value: new T.Color() };
     const originalMaterial = mesh.material;
     const binding = {
       mesh,
       uniform,
+      preview,
       originalMaterial,
       originalGeometry: mesh.geometry,
       index: new T.BufferAttribute(index, 4),
       weight: new T.BufferAttribute(weight, 4),
+      mask: new T.BufferAttribute(new Float32Array(count), 1).setUsage(T.DynamicDrawUsage),
     };
     binding.material = Array.isArray(originalMaterial)
-      ? originalMaterial.map((material) => patchMaterial(material, uniform))
-      : patchMaterial(originalMaterial, uniform);
-    binding.geometry = wrapGeometry(mesh.geometry, binding.index, binding.weight);
+      ? originalMaterial.map((material) => patchMaterial(material, uniform, preview))
+      : patchMaterial(originalMaterial, uniform, preview);
+    binding.geometry = wrapGeometry(mesh.geometry, binding.index, binding.weight, binding.mask);
     mesh.material = binding.material;
     mesh.geometry = binding.geometry;
     this.bindings.push(binding);
+  }
+
+  showSelection(id, color) {
+    const group = this.groups.find(({ region }) => region.id === id);
+    for (const binding of this.bindings) {
+      const source = group?.matches.get(binding.mesh);
+      if (source) binding.mask.array.set(source);
+      else binding.mask.array.fill(0);
+      binding.mask.needsUpdate = true;
+      binding.preview.value.set(color);
+    }
+  }
+
+  coversHit(id, hit) {
+    const group = this.groups.find(({ region }) => region.id === id);
+    return !!group && this.groupCoversHit(group, hit);
+  }
+
+  groupCoversHit(group, hit) {
+    if (!hit || !group.region.strokes) return true;
+    const weights = group.matches.get(hit.object);
+    const { face, barycoord } = hit;
+    if (!weights || !face) return false;
+    if (!barycoord) return weights[vertexAtHit(hit)] > 0.08;
+    return (weights[face.a] * barycoord.x + weights[face.b] * barycoord.y + weights[face.c] * barycoord.z) > 0.08;
   }
 
   anchors(group, target = new Float64Array(group.sources.length * 3)) {
@@ -544,7 +578,7 @@ export class SoftBodyRig {
     }
     binding.geometry?.dispose();
     binding.originalGeometry = source;
-    binding.geometry = wrapGeometry(source, binding.index, binding.weight);
+    binding.geometry = wrapGeometry(source, binding.index, binding.weight, binding.mask);
     mesh.geometry = binding.geometry;
   }
 
@@ -632,9 +666,10 @@ export class SoftBodyRig {
     }
   }
 
-  nearestGroup(point, slack = 1) {
+  nearestGroup(point, slack = 1, hit) {
     let best = null, bestDistance = Infinity;
     for (const group of this.groups) {
+      if (!this.groupCoversHit(group, hit)) continue;
       const { solver } = group;
       for (let j = 0; j < solver.count; j++) {
         const d = Math.hypot(solver.x[j * 3] - point[0], solver.x[j * 3 + 1] - point[1], solver.x[j * 3 + 2] - point[2]);
@@ -645,16 +680,18 @@ export class SoftBodyRig {
   }
 
   // Flick the surface at a world point. `impulse` is a world velocity (m/s).
-  poke(point, impulse) {
+  poke(point, impulse, hit) {
     let touched = 0;
-    for (const group of this.groups)
+    for (const group of this.groups) {
+      if (!this.groupCoversHit(group, hit)) continue;
       touched += group.solver.poke(point, impulse, group.radius * this.worldScale());
+    }
     return touched;
   }
 
-  grab(point) {
+  grab(point, hit) {
     this.release();
-    const group = this.nearestGroup(point, 1.5);
+    const group = this.nearestGroup(point, 1.5, hit);
     if (!group?.solver.startGrab(point, group.radius * this.worldScale())) return false;
     this.grabbed = group;
     return true;

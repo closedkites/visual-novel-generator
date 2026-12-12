@@ -30,11 +30,12 @@ export function readPartShape(operation) {
   if (!axes.includes(axis) || !axes.includes(bendAxis) || bendAxis === axis ||
       ![1, -1].includes(direction) || !finiteBetween(bend, -175, 175) ||
       !finiteBetween(length, 0.05, 8) || !finiteBetween(straighten, 0, 1)) return null;
+  if (region?.bone !== undefined && (!Number.isInteger(region.bone) || region.bone < 0)) return null;
   if (region != null && (!vectorInput(region.center) || !vectorInput(region.size, true) ||
       (region.falloff !== undefined && !finiteBetween(region.falloff, 0, 0.49)))) return null;
   return {
     path: operation.path, axis, bendAxis, direction, bend, length, straighten,
-    ...(region ? { region: { center: [...region.center], size: [...region.size], falloff: region.falloff ?? 0.12 } } : {}),
+    ...(region ? { region: { ...(region.bone != null ? {bone: region.bone} : {}), center: [...region.center], size: [...region.size], falloff: region.falloff ?? 0.12 } } : {}),
   };
 }
 

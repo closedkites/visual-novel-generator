@@ -41,13 +41,14 @@ function boundsFor(item) {
 }
 
 // Which zone of `zones` contains the model-space point (smallest one wins).
-export function zoneAtPoint(zones, local, bounds, regions = []) {
+export function zoneAtPoint(zones, local, bounds, regions = [], coversPainted) {
   let best = null, volume = Infinity;
   for (const zone of zones) {
     const source = zone.regionId
       ? regions.find(({ id }) => id === zone.regionId)
       : { ...zone, space: zone.space === "model" ? "model" : "bounds" };
     if (!Array.isArray(source?.center) || !Array.isArray(source?.size)) continue;
+    if (source.strokes && coversPainted && !coversPainted(source.id)) continue;
     const resolved = resolveRegionBox(source, bounds);
     const box = boxOf(resolved).expandByScalar(Math.max(...resolved.size) * 0.08);
     if (!box.containsPoint(local)) continue;
@@ -110,11 +111,16 @@ function pick(world, e) {
   if (!item?.o.visible) return null;
   world.root.updateMatrixWorld(true);
   world.pointer(e);
-  const hit = world.ray.intersectObject(item.node, true)[0];
+  const hit = world.ray.intersectObject(item.model, true).find((candidate) => {
+    if (!candidate.face) return false;
+    for (let object = candidate.object; object && object !== item.model.parent; object = object.parent)
+      if (!object.visible || object.userData.softIgnore) return false;
+    return true;
+  });
   if (!hit) return null;
   const local = item.model.worldToLocal(hit.point.clone());
-  const zone = zoneAtPoint(touch.zones || [], local, boundsFor(item), item.asset?.softBody?.regions);
-  return zone ? { item, zone, point: hit.point.clone() } : null;
+  const zone = zoneAtPoint(touch.zones || [], local, boundsFor(item), item.asset?.softBody?.regions, (id) => item.softRig?.coversHit(id, hit));
+  return zone ? { item, zone, hit, point: hit.point.clone() } : null;
 }
 
 function wirePointer(world) {
@@ -138,7 +144,7 @@ function wirePointer(world) {
         start: [e.clientX, e.clientY],
         moved: false,
         plane: new T.Plane().setFromNormalAndCoplanarPoint(normal, found.point),
-        grabbing: found.zone.effect === "grab" && !!found.item.softRig?.grab(found.point.toArray()),
+        grabbing: found.zone.effect === "grab" && !!found.item.softRig?.grab(found.point.toArray(), found.hit),
       };
       world.orbitWasEnabled = world.orbit.enabled;
       world.orbit.enabled = false;
@@ -178,13 +184,13 @@ function wirePointer(world) {
   const finish = (e, cancelled = false) => {
     if (!gesture || e.pointerId !== gesture.id) return;
     e.stopImmediatePropagation();
-    const { item, zone, point, moved } = gesture;
+    const { item, zone, hit, point, moved } = gesture;
     item.softRig?.release();
     if (!cancelled && (!moved || zone.effect !== "grab")) {
       world.pointer(e);
       const push = world.ray.ray.direction.clone().multiplyScalar(zone.effect === "grab" ? 0.8 : 1.6);
       push.y += 0.25;
-      item.softRig?.poke(point.toArray(), push.toArray());
+      item.softRig?.poke(point.toArray(), push.toArray(), hit);
     }
     world.orbit.enabled = world.orbitWasEnabled ?? world.orbit.enabled;
     canvas.releasePointerCapture?.(e.pointerId);
@@ -204,7 +210,10 @@ export function installSoftBodies(World) {
   Object.assign(prototype, {
     async populate(scene, ...rest) {
       this.softScene = scene;
+      const revision = this.softRevision = (this.softRevision || 0) + 1;
+      for (const item of this.items.values()) item.softRig?.dispose();
       const result = await populate.call(this, scene, ...rest);
+      if (revision !== this.softRevision) return result;
       if (!this.softWired) {
         this.softWired = true;
         const previous = this.scene.onBeforeRender;

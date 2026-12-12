@@ -171,3 +171,43 @@ test("lưu asset: vùng đàn hồi đi theo phép co giãn của mô hình", ()
   assert.deepEqual(region.size, [0.2, 0.1, 0.2]);
   assert.equal(region.space, "model");
 });
+
+test("cọ đàn hồi xuyên đường nối UV nhưng không tô lớp vải rời phía dưới", () => {
+  const root = new T.Group();
+  const geometry = new T.BufferGeometry();
+  geometry.setAttribute("position", new T.Float32BufferAttribute([
+    0, 0, 0, 0.1, 0, 0, 0, 0.1, 0,
+    0.1, 0, 0, 0.1, 0.1, 0, 0, 0.1, 0,
+    0, 0, 0.01, 0.1, 0, 0.01, 0, 0.1, 0.01,
+  ], 3));
+  const mesh = new T.Mesh(geometry, new T.MeshStandardMaterial());
+  mesh.userData.formaSoftMesh = "fabric";
+  root.add(mesh);
+  const region = {
+    id: "hem", type: "cloth", center: [0, 0, 0], size: [1, 1, 1],
+    strokes: [{ mesh: "fabric", vertex: 0, radius: 0.2 }, { mesh: "fabric", vertex: 4, radius: 0.032, erase: true }],
+  };
+  const rig = new SoftBodyRig(root, [region]);
+  assert.ok(rig.active);
+  rig.showSelection("hem", 0xffffff);
+  const mask = mesh.geometry.getAttribute("softMask");
+  assert.deepEqual([...mask.array], [1, 1, 1, 1, 0, 1, 0, 0, 0]);
+  const weights = mesh.geometry.getAttribute("softWeight");
+  assert.ok(weights.getX(3) > 0);
+  assert.equal(weights.getX(4), 0);
+  assert.equal(weights.getX(6), 0);
+  const paintedHit = { object: mesh, face: { a: 0, b: 1, c: 2 }, barycoord: new T.Vector3(0.2, 0.4, 0.4) };
+  const otherHit = { ...paintedHit, face: { a: 6, b: 7, c: 8 } };
+  assert.equal(rig.coversHit("hem", paintedHit), true);
+  assert.equal(rig.coversHit("hem", otherHit), false);
+  rig.dispose();
+
+  const [baked] = bakeSoftRegions([region], new T.Matrix4().makeScale(2, 2, 2));
+  root.scale.setScalar(2);
+  const transformed = new T.Group();
+  transformed.add(root);
+  const reloaded = new SoftBodyRig(transformed, [baked]);
+  reloaded.showSelection("hem", 0xffffff);
+  assert.deepEqual([...mesh.geometry.getAttribute("softMask").array], [...mask.array]);
+  reloaded.dispose();
+});

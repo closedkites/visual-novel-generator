@@ -372,3 +372,28 @@ dialog.assetEditor:not([open]) {
   vertical-align: middle;
   border: 1px solid var(--line);
 }
+.aeView canvas[data-soft-mode="paint"],
+.aeView canvas[data-soft-mode="erase"],
+.aeView canvas[data-soft-mode="place"] {
+  cursor: crosshair;
+}
+.aeView canvas[data-soft-mode="orbit"] {
+  cursor: grab;
+}
+.aeView canvas[data-soft-mode="orbit"]:active {
+  cursor: grabbing;
+}
+.aeSoftTools button {
+  min-height: 36px;
+}
+.aeSoftToggles {
+  display: grid;
+  gap: 5px;
+}
+.aeSoftSettings {
+  margin: 10px 0;
+}
+.aeSoftSettings summary {
+  cursor: pointer;
+  margin-bottom: 6px;
+}

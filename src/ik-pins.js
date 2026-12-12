@@ -74,12 +74,18 @@ export function solveTwoBone(item, end, target) {
   const radius = Math.sqrt(Math.max(0, l1 * l1 - along * along));
   const centre = a.clone().addScaledVector(axis, along);
   // Keep the bend on the side the animation already bends to.
+  const original = c.clone().sub(a).normalize();
   const pole = b.clone().sub(a);
-  pole.addScaledVector(axis, -pole.dot(axis));
-  if (pole.lengthSq() < 1e-10) {
-    pole.copy(c).sub(a).cross(axis);
-    if (pole.lengthSq() < 1e-10) pole.set(0, 0, 1).addScaledVector(axis, -axis.z);
+  pole.addScaledVector(original, -pole.dot(original));
+  // Near extension, numerical noise must not flip the elbow or knee.
+  if (pole.lengthSq() < (l1 * 0.035) ** 2) {
+    const slot = rigOf(item)?.handles.find(h => h.bone === end)?.slot;
+    pole.set(0, 0, slot?.endsWith("Hand") ? -1 : 1)
+      .transformDirection(item.node.matrixWorld);
   }
+  pole.addScaledVector(axis, -pole.dot(axis));
+  if (pole.lengthSq() < 1e-10)
+    pole.set(Math.abs(axis.x) < 0.9 ? 1 : 0, Math.abs(axis.x) < 0.9 ? 0 : 1, 0).cross(axis);
   pole.normalize();
   pointAt(item, root, mid, centre.addScaledVector(pole, radius));
   pointAt(item, mid, end, a.addScaledVector(axis, d));
@@ -105,7 +111,7 @@ export function solvePins(item, items) {
   if (!rig) return;
   item.node.updateMatrixWorld(true);
   const rows = pins
-    .filter((p) => !p.off)
+    .filter((p) => !p.off && !p.paired)
     .map((p) => ({ pin: p, handle: rig.handles.find((h) => h.name === p.bone) || null }))
     .filter((r) => r.handle);
   const depth = (b) => {

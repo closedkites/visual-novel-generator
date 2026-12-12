@@ -9,7 +9,7 @@
 //   from the character's own clips (no trained network), so it proposes
 //   poses this character already makes.
 import { AnimationClip, Quaternion, QuaternionKeyframeTrack, Vector3, VectorKeyframeTrack } from "three";
-import { reachTwoBone, swingBone } from "./retarget.js";
+import { swingBone } from "./retarget.js";
 
 export const LIMBS = {
   LeftHand: ["LeftArm", "LeftForeArm", "LeftHand"],
@@ -29,14 +29,20 @@ export function capturePose(bones, hips) {
   return { q, hips: hips ? hips.position.toArray() : null };
 }
 
+function updateBoneTrees(bones) {
+  // Each parent already visits all its descendants, including finger joints.
+  const included = new Set(bones);
+  for (const bone of bones)
+    if (!included.has(bone.parent)) bone.updateWorldMatrix(true, true);
+}
+
 export function applyPose(pose, bones, hips) {
   for (const b of bones) {
     const v = pose.q[b.name];
     if (v) b.quaternion.fromArray(v);
   }
   if (hips && pose.hips) hips.position.fromArray(pose.hips);
-  bones[0]?.parent?.updateMatrixWorld(true);
-  for (const b of bones) b.updateMatrixWorld(true);
+  updateBoneTrees(bones);
 }
 
 // Pose of a clip at time t, without a mixer (tracks evaluated directly).
@@ -51,90 +57,101 @@ export function poseFromClip(clip, t, bones, hips) {
     if (prop === "quaternion") bone.quaternion.fromArray(v).normalize();
     else if (prop === "position" && bone === hips) bone.position.fromArray(v);
   }
-  for (const b of bones) b.updateMatrixWorld(true);
+  updateBoneTrees(bones);
 }
 
 // --- pose to pose clip -----------------------------------------------------
 
-const ease = {
-  linear: (u) => u,
-  smooth: (u) => u * u * (3 - 2 * u),
-};
+const smooth = (u) => u * u * (3 - 2 * u);
+const mix = (a, b, u, m0, m1) => a + (b - a) * smooth(u) + u * (1 - u) * ((1 - u) * m0 - u * m1);
+const mean = (a, b) => (a * b > 0 ? (2 * a * b) / (a + b) : 0);
+const quaternion = (v) => new Quaternion().fromArray(v).normalize();
 
-function catmull(p0, p1, p2, p3, u) {
-  const u2 = u * u,
-    u3 = u2 * u;
-  return 0.5 * (2 * p1 + (-p0 + p2) * u + (2 * p0 - 5 * p1 + 4 * p2 - p3) * u2 + (-p0 + 3 * p1 - 3 * p2 + p3) * u3);
+/** Reflect mapped joints relative to their own bind orientations. */
+export function mirrorPose(pose, rest, { slots, bones, hips, space }) {
+  const saved = capturePose(bones, hips);
+  const axis = space.getWorldQuaternion(new Quaternion());
+  const invAxis = axis.clone().invert();
+  const world = (bone) => bone.getWorldQuaternion(new Quaternion());
+  const rotations = () => Object.fromEntries(Object.entries(slots).map(([k, b]) => [k, world(b)]));
+  try {
+    applyPose(rest, bones, hips);
+    const bind = rotations();
+    const restHip = hips ? space.worldToLocal(hips.getWorldPosition(new Vector3())) : null;
+    applyPose(pose, bones, hips);
+    const posed = rotations();
+    if (restHip) {
+      const delta = space.worldToLocal(hips.getWorldPosition(new Vector3())).sub(restHip);
+      delta.x *= -1;
+      const reflected = space.localToWorld(restHip.add(delta));
+      hips.position.copy(hips.parent.worldToLocal(reflected));
+    }
+    const slotOf = new Map(Object.entries(slots).map(([k, b]) => [b, k]));
+    // The bones are traversed parent first. Convert each reflected world goal
+    // through its already-updated parent to keep local joint offsets intact.
+    for (const bone of bones) {
+      const target = slotOf.get(bone);
+      if (!target) continue;
+      const twin = target.startsWith("Left") ? "Right" + target.slice(4) : target.startsWith("Right") ? "Left" + target.slice(5) : target;
+      if (!posed[twin]) continue;
+      const delta = invAxis.clone().multiply(posed[twin]).multiply(bind[twin].clone().invert()).multiply(axis);
+      delta.y *= -1;
+      delta.z *= -1;
+      const desired = axis.clone().multiply(delta).multiply(invAxis).multiply(bind[target]);
+      bone.quaternion.copy(world(bone.parent).invert().multiply(desired)).normalize();
+      bone.updateMatrixWorld(true);
+    }
+    return capturePose(bones, hips);
+  } finally {
+    applyPose(saved, bones, hips);
+  }
 }
 
-/**
- * Bake keyed poses into a clip.
- * @param keys      [{pose, time}] (time in seconds, sorted or not)
- * @param options.hips          name of the hips bone (its position is keyed)
- * @param options.hipsParent    world matrix of the hips' parent at rest, so
- *                              "in place" means no horizontal travel in the world
- * @param options.inPlace       lock the hips' horizontal position to pose 1
- * @param options.loop          return to pose 1 after the last pose
- * @param options.loopGap       seconds from the last pose back to pose 1
- * @param options.interpolation "linear" | "smooth" (ease in/out) | "spline"
- */
-export function posesToClip(keys, { name = "Pose", hips = null, hipsParent = null, inPlace = true, loop = false, loopGap = null, interpolation = "smooth", fps = 30 } = {}) {
+/** Bake poses onto shortest rotation arcs, including every authored key time. */
+export function posesToClip(keys, { name = "Pose", hips = null, hipsParent = null, rest = null, inPlace = true, loop = false, loopGap = null, interpolation = "smooth", fps = 30 } = {}) {
   const list = keys.map((k) => ({ pose: k.pose, time: k.time })).sort((a, b) => a.time - b.time);
   if (list.length < 2) throw Error("Cần ít nhất 2 pose để tạo animation.");
+  if (list.some((k, i) => !Number.isFinite(k.time) || (i > 0 && Math.fround(k.time - list[0].time) <= Math.fround(list[i - 1].time - list[0].time)))) {
+    throw Error("Thời điểm các pose phải tăng dần.");
+  }
   const t0 = list[0].time;
   for (const k of list) k.t = k.time - t0;
-  if (loop) {
-    const gaps = list.slice(1).map((k, i) => k.t - list[i].t);
-    const gap = loopGap ?? gaps.reduce((a, b) => a + b, 0) / gaps.length;
-    list.push({ pose: list[0].pose, t: list[list.length - 1].t + Math.max(0.05, gap) });
+  const last = list[list.length - 1].t;
+  if (loop) list.push({ pose: list[0].pose, t: last + Math.max(0.05, loopGap ?? last / (list.length - 1)) });
+  const n = list.length - 1;
+  const gaps = list.slice(1).map((k, i) => k.t - list[i].t);
+  const samples = [{ i: 0, u: 0, t: 0 }];
+  for (let i = 0; i < n; i++) {
+    const count = Math.max(1, Math.ceil(gaps[i] * fps));
+    for (let j = 1; j <= count; j++) samples.push({ i, u: j / count, t: j === count ? list[i + 1].t : list[i].t + gaps[i] * j / count });
   }
-  const duration = list[list.length - 1].t;
-  if (!(duration > 0)) throw Error("Thời điểm các pose phải tăng dần.");
-  const frames = Math.max(2, Math.round(duration * fps) + 1);
-  const times = Float32Array.from({ length: frames }, (_, i) => (i / (frames - 1)) * duration);
-  const n = list.length;
-  // Segment and local parameter of a time.
-  const at = (t) => {
-    let i = 0;
-    while (i < n - 2 && t > list[i + 1].t) i++;
-    const span = list[i + 1].t - list[i].t;
-    return [i, span > 0 ? Math.min(1, Math.max(0, (t - list[i].t) / span)) : 0];
-  };
-  const neighbour = (i) => {
-    if (loop) return list[((i % (n - 1)) + (n - 1)) % (n - 1)];
-    return list[Math.max(0, Math.min(n - 1, i))];
-  };
-
+  const times = Float32Array.from(samples, (s) => s.t);
+  const neighbour = (i) => (loop ? (i + n) % n : i >= 0 && i < n ? i : null);
+  const timing = (u) => (interpolation === "linear" ? u : smooth(u));
   const tracks = [];
-  const boneNames = Object.keys(list[0].pose.q);
-  const qa = new Quaternion(),
-    qb = new Quaternion();
-  for (const bone of boneNames) {
-    const qs = list.map((k) => new Quaternion().fromArray(k.pose.q[bone] || list[0].pose.q[bone]));
-    // Same hemisphere along the sequence, so interpolation takes the short way.
-    for (let i = 1; i < n; i++) if (qs[i].dot(qs[i - 1]) < 0) qs[i].set(-qs[i].x, -qs[i].y, -qs[i].z, -qs[i].w);
-    if (qs.every((q) => Math.abs(q.dot(qs[0])) > 1 - 1e-9)) continue; // never moves
-    const values = new Float32Array(frames * 4);
-    times.forEach((t, f) => {
-      const [i, u] = at(t);
-      if (interpolation === "spline") {
-        const idx = (j) => (loop ? j : Math.max(0, Math.min(n - 1, j)));
-        const q = [idx(i - 1), i, i + 1, idx(i + 2)].map((j) => {
-          const src = loop ? new Quaternion().fromArray(neighbour(j).pose.q[bone] || list[0].pose.q[bone]) : qs[j];
-          return src;
-        });
-        for (let k = 1; k < 4; k++) if (q[k].dot(q[k - 1]) < 0) q[k] = new Quaternion(-q[k].x, -q[k].y, -q[k].z, -q[k].w);
-        const out = new Quaternion(
-          catmull(q[0].x, q[1].x, q[2].x, q[3].x, u),
-          catmull(q[0].y, q[1].y, q[2].y, q[3].y, u),
-          catmull(q[0].z, q[1].z, q[2].z, q[3].z, u),
-          catmull(q[0].w, q[1].w, q[2].w, q[3].w, u),
-        ).normalize();
-        out.toArray(values, f * 4);
-      } else {
-        qa.copy(qs[i]).slerp(qb.copy(qs[i + 1]), ease[interpolation === "linear" ? "linear" : "smooth"](u));
-        qa.toArray(values, f * 4);
-      }
+  const out = new Quaternion();
+  for (const [bone, initial] of Object.entries(list[0].pose.q)) {
+    const qs = list.map((k) => quaternion(k.pose.q[bone] || initial));
+    const baseline = rest?.q[bone] ? quaternion(rest.q[bone]) : qs[0];
+    if (qs.every((q) => q.angleTo(baseline) < 1e-6)) continue;
+    const steps = qs.slice(1).map((q, i) => {
+      const delta = qs[i].clone().invert().multiply(q);
+      if (delta.w < 0) delta.set(-delta.x, -delta.y, -delta.z, -delta.w);
+      const direction = new Vector3(delta.x, delta.y, delta.z);
+      const angle = 2 * Math.atan2(direction.length(), delta.w);
+      return { direction: direction.normalize(), angle, speed: angle / gaps[i] };
+    });
+    const slopes = steps.map(({ speed, direction }, i) => {
+      if (speed < 1e-8) return [0, 0];
+      return [-1, 1].map((offset) => {
+        const next = steps[neighbour(i + offset)];
+        return next ? mean(speed, next.speed * direction.dot(next.direction)) / speed : 0;
+      });
+    });
+    const values = new Float32Array(samples.length * 4);
+    samples.forEach(({ i, u }, f) => {
+      const progress = interpolation === "spline" ? mix(0, 1, u, ...slopes[i]) : timing(u);
+      out.copy(qs[i]).slerp(qs[i + 1], progress).toArray(values, f * 4);
     });
     tracks.push(new QuaternionKeyframeTrack(bone + ".quaternion", times, values));
   }
@@ -142,28 +159,31 @@ export function posesToClip(keys, { name = "Pose", hips = null, hipsParent = nul
   if (hips && list[0].pose.hips) {
     const toWorld = (p) => (hipsParent ? new Vector3().fromArray(p).applyMatrix4(hipsParent) : new Vector3().fromArray(p));
     const pts = list.map((k) => toWorld(k.pose.hips || list[0].pose.hips));
-    if (inPlace) for (const p of pts) (p.x = pts[0].x), (p.z = pts[0].z);
-    const back = hipsParent ? hipsParent.clone().invert() : null;
-    const values = new Float32Array(frames * 3);
-    const v = new Vector3();
-    times.forEach((t, f) => {
-      const [i, u] = at(t);
-      if (interpolation === "spline") {
-        const P = (j) => pts[loop ? ((j % (n - 1)) + (n - 1)) % (n - 1) : Math.max(0, Math.min(n - 1, j))];
-        const p0 = P(i - 1),
-          p1 = pts[i],
-          p2 = pts[i + 1],
-          p3 = P(i + 2);
-        v.set(catmull(p0.x, p1.x, p2.x, p3.x, u), catmull(p0.y, p1.y, p2.y, p3.y, u), catmull(p0.z, p1.z, p2.z, p3.z, u));
-      } else v.lerpVectors(pts[i], pts[i + 1], ease[interpolation === "linear" ? "linear" : "smooth"](u));
-      if (back) v.applyMatrix4(back);
-      v.toArray(values, f * 3);
-    });
-    const moves = pts.some((p) => p.distanceToSquared(pts[0]) > 1e-12);
-    if (moves) tracks.push(new VectorKeyframeTrack(hips + ".position", times, values));
+    if (inPlace) for (const p of pts) p.set(pts[0].x, p.y, pts[0].z);
+    const baseline = rest?.hips ? toWorld(rest.hips) : pts[0];
+    if (pts.some((p) => p.distanceToSquared(baseline) > 1e-12)) {
+      const back = hipsParent?.clone().invert();
+      const values = new Float32Array(samples.length * 3);
+      const v = new Vector3();
+      const axes = ["x", "y", "z"];
+      const velocities = gaps.map((gap, i) => axes.map((a) => (pts[i + 1][a] - pts[i][a]) / gap));
+      samples.forEach(({ i, u }, f) => {
+        if (interpolation === "spline") {
+          const prev = velocities[neighbour(i - 1)];
+          const next = velocities[neighbour(i + 1)];
+          for (const [j, a] of axes.entries()) {
+            const current = velocities[i][j];
+            v[a] = mix(pts[i][a], pts[i + 1][a], u, gaps[i] * mean(current, prev?.[j] ?? 0), gaps[i] * mean(current, next?.[j] ?? 0));
+          }
+        } else v.lerpVectors(pts[i], pts[i + 1], timing(u));
+        if (back) v.applyMatrix4(back);
+        v.toArray(values, f * 3);
+      });
+      tracks.push(new VectorKeyframeTrack(hips + ".position", times, values));
+    }
   }
   if (!tracks.length) throw Error("Các pose giống hệt nhau: hãy chỉnh khác đi trước khi tạo animation.");
-  return new AnimationClip(name, duration, tracks);
+  return new AnimationClip(name, list[n].t, tracks);
 }
 
 // --- pose prior ------------------------------------------------------------
@@ -265,63 +285,92 @@ export class PosePrior {
 
 const wpos = (b) => b.getWorldPosition(new Vector3());
 
-/**
- * Pose the body so the targeted points (world positions) are reached.
- * @param slots    {slot: Bone}
- * @param base     pose captured when the drag started (bones array order)
- * @param targets  {slot: Vector3 world}  dragged point and pinned points
- * @param prior    PosePrior or null
- * @param natural  0..1, how far the free bones lean to the prior's proposal
- */
-export function solvePose({ slots, bones, hips, base, targets, prior = null, natural = 0.5, space }) {
+/** Solve one limb without changing its lengths or the end joint's orientation. */
+export function reachPoseLimb(root, mid, end, goal, preferred) {
+  const a = wpos(root);
+  const b = wpos(mid);
+  const c = wpos(end);
+  if (c.distanceToSquared(goal) < 1e-12) return;
+  const upper = a.distanceTo(b);
+  const lower = b.distanceTo(c);
+  if (Math.min(upper, lower) < 1e-6) return;
+  const axis = goal.clone().sub(a);
+  const distance = axis.length();
+  if (distance < 1e-6) axis.copy(c).sub(a);
+  if (axis.lengthSq() < 1e-12) return;
+  axis.normalize();
+  const min = Math.sqrt(upper * upper + lower * lower + 2 * upper * lower * Math.cos(2.8));
+  const max = upper + lower - Math.min(upper, lower) * 0.0001;
+  const reach = Math.min(max, Math.max(min, distance));
+  const along = (upper * upper - lower * lower + reach * reach) / (2 * reach);
+  const bend = Math.sqrt(Math.max(0, upper * upper - along * along));
+  const baseAxis = c.clone().sub(a).normalize();
+  const pole = b.clone().sub(a).addScaledVector(baseAxis, -b.clone().sub(a).dot(baseAxis));
+  if (pole.lengthSq() > 1e-10) pole.applyQuaternion(new Quaternion().setFromUnitVectors(baseAxis, axis));
+  else pole.copy(preferred).addScaledVector(axis, -preferred.dot(axis));
+  if (pole.lengthSq() < 1e-10) {
+    pole.set(0, 1, 0).addScaledVector(axis, -axis.y);
+    if (pole.lengthSq() < 1e-10) pole.set(1, 0, 0).addScaledVector(axis, -axis.x);
+  }
+  const keep = end.getWorldQuaternion(new Quaternion());
+  swingBone(root, a, b, a.clone().addScaledVector(axis, along).addScaledVector(pole.normalize(), bend));
+  swingBone(mid, wpos(mid), wpos(end), a.clone().addScaledVector(axis, reach));
+  end.quaternion.copy(end.parent.getWorldQuaternion(new Quaternion()).invert().multiply(keep)).normalize();
+  end.updateMatrixWorld(true);
+}
+
+/** Pose the selected joint and restore pinned endpoints through IK. */
+export function solvePose({ slots, bones, hips, base, targets, active, prior = null, natural = 0.5, space }) {
   applyPose(base, bones, hips);
-  // 1. Hips: move the hips bone itself.
-  if (targets.Hips && slots.Hips) {
-    const parent = slots.Hips.parent;
-    parent.updateMatrixWorld(true);
-    slots.Hips.position.copy(parent.worldToLocal(targets.Hips.clone()));
-    slots.Hips.updateMatrixWorld(true);
+  const point = active && slots[active];
+  const distance = point && targets[active] ? wpos(point).distanceTo(targets[active]) : Infinity;
+  if (distance < 1e-6) return;
+  if (targets.Hips && hips?.parent) {
+    hips.position.copy(hips.parent.worldToLocal(targets.Hips.clone()));
+    hips.updateMatrixWorld(true);
   }
-  // 2. Prior: lean every bone toward the proposal for these targets.
+  const orientation = space.getWorldQuaternion(new Quaternion());
+  const limb = LIMBS[active];
   if (prior && natural > 0) {
-    space.updateMatrixWorld(true);
-    const inv = space.matrixWorld.clone().invert();
-    const local = Object.fromEntries(Object.entries(targets).map(([k, v]) => [k, v.clone().applyMatrix4(inv)]));
+    const local = Object.fromEntries(Object.entries(targets).map(([k, v]) => [k, space.worldToLocal(v.clone())]));
     const guess = prior.query(local);
-    if (guess)
-      for (const [name, q] of Object.entries(guess.pose)) {
-        if (name === "Hips" && !targets.Hips) continue;
-        slots[name]?.quaternion.slerp(q, natural);
-      }
-    slots.Hips?.updateMatrixWorld(true);
+    const influence = natural * Math.min(1, distance / 0.15);
+    // Bias the bend on the selected chain. Keep the rest of the pose authored.
+    const affected = limb || (active === "Head" ? ["Neck", "Chest"] : active ? [] : Object.keys(slots));
+    for (const name of affected) {
+      if (name !== "Hips" && slots[name] && guess?.pose[name]) slots[name].quaternion.slerp(guess.pose[name], influence * 0.4);
+    }
+    hips?.updateMatrixWorld(true);
   }
-  // 3. Reach: when a hand or the head is out of range, bend the spine.
-  for (const key of ["LeftHand", "RightHand", "Head"]) {
+  for (const key of active ? [active] : ["LeftHand", "RightHand", "Head"]) {
     const goal = targets[key];
     if (!goal || !slots[key]) continue;
-    const chain = ["Spine", "Chest", key === "Head" ? "Neck" : null].map((s) => s && slots[s]).filter(Boolean);
-    const limb = LIMBS[key];
-    const reach = limb ? wpos(slots[limb[0]]).distanceTo(wpos(slots[limb[1]])) + wpos(slots[limb[1]]).distanceTo(wpos(slots[limb[2]])) : 0;
-    for (let it = 0; it < 4; it++) {
-      const end = wpos(slots[key]);
-      const root = limb ? wpos(slots[limb[0]]) : end;
-      const short = limb ? root.distanceTo(goal) - reach * 0.97 : end.distanceTo(goal);
+    const limb = LIMBS[key]?.map((slot) => slots[slot]);
+    const arm = key.endsWith("Hand") && limb?.every(Boolean) ? limb : null;
+    if (!arm && key !== "Head") continue;
+    const chain = (key === "Head" ? ["Neck", "Chest", "Spine"] : ["Chest", "Spine"]).map((s) => slots[s]).filter(Boolean);
+    for (const bone of chain) {
+      const end = wpos(arm ? arm[0] : slots.Head);
+      const reach = arm ? wpos(arm[0]).distanceTo(wpos(arm[1])) + wpos(arm[1]).distanceTo(wpos(arm[2])) : 0;
+      const delta = goal.clone().sub(end);
+      const short = delta.length() - reach * 0.98;
       if (short <= 1e-4) break;
-      for (const b of chain.slice().reverse()) {
-        const pivot = wpos(b);
-        const from = limb ? root : end;
-        const to = limb ? goal.clone().sub(root).setLength(short).add(root) : goal;
-        // Half way each time: the spine shares the bend.
-        const half = from.clone().lerp(to, 0.5);
-        swingBone(b, pivot, from, half);
-      }
+      const pivot = wpos(bone);
+      const wanted = end.clone().add(delta.setLength(short));
+      const before = bone.quaternion.clone();
+      swingBone(bone, pivot, end, wanted);
+      const angle = before.angleTo(bone.quaternion);
+      bone.quaternion.slerp(before, 1 - Math.min(0.65, 0.25 / Math.max(angle, 1e-6)));
+      bone.updateMatrixWorld(true);
     }
   }
-  // 4. Limbs: exact two-bone IK, keeping the current bend side.
   for (const [key, limb] of Object.entries(LIMBS)) {
     const goal = targets[key];
     const [a, b, c] = limb.map((s) => slots[s]);
-    if (goal && a && b && c) reachTwoBone(a, b, c, goal);
+    if (goal && a && b && c) {
+      const preferred = new Vector3(0, key.endsWith("Hand") ? -0.35 : 0, key.endsWith("Hand") ? -1 : 1).applyQuaternion(orientation);
+      reachPoseLimb(a, b, c, goal, preferred);
+    }
   }
-  slots.Hips?.updateMatrixWorld(true);
+  hips?.updateMatrixWorld(true);
 }

@@ -208,14 +208,14 @@ export class PartRegionPreview {
       if (mesh) {
         const geometry = tintGeometry(
           mesh,
-          partRegionWeights(restPositions, region),
+          partRegionWeights(restPositions, region, undefined, mesh.geometry),
         );
         this.surface = surfaceFor(mesh, geometry, this.material);
         this.layer.add(this.surface);
       }
     } else if (this.surface && (regionChanged || restChanged)) {
       const weights = this.surface.geometry.getAttribute("partWeight");
-      partRegionWeights(restPositions, region, weights.array);
+      partRegionWeights(restPositions, region, weights.array, mesh.geometry);
       weights.needsUpdate = true;
     }
     if (region && regionChanged) {

@@ -169,6 +169,9 @@ export function editModelParts(project, scene, object, {
   const info = element("p", "", panel, { class: "part-editor-meta", role: "status" });
   const controls = element("fieldset", null, panel, { class: "part-editor-fields" });
   controls.disabled = true;
+  const pickMode = labelControl(controls, "Khi bấm trên mô hình");
+  addOptions(pickMode, [["mesh","Chọn mesh"],["spot","Khoanh vùng nhỏ"],["joint","Theo trọng số xương"]]);
+  const pickNote = element("p", "", controls, {class:"part-editor-meta", role:"status"});
   const axisControls = element("div", null, controls, { class: "part-editor-axes" });
   const axis = labelControl(axisControls, "Trục chính");
   addOptions(axis, axes.map((axis) => [axis, axis.toUpperCase()]));
@@ -432,14 +435,27 @@ export function editModelParts(project, scene, object, {
     synchronizePreview();
   }
 
-  function selectPath(path, point) {
+  function selectPath(path, point, joint) {
     if (!parts.some((entry) => entry.path === path)) return;
     commitGesture();
     const same = selectedPath === path;
     selectedPath = path;
     if (validPoint(point)) {
       points.set(path, point);
-      if (mode === "shape" && same && shape()?.region) {
+      if (mode === "shape" && pickMode.value !== "mesh") {
+        const byBone = pickMode.value === "joint" && joint;
+        const span = Math.max(...part().size);
+        const diameter = Math.max(0.0001, span * (byBone ? 0.46 : 0.12));
+        mutate(region, operation => {
+          operation.region = {
+            center: [...point], size: [diameter,diameter,diameter], falloff: 0.32,
+            ...(byBone ? {bone: joint.bone} : {}),
+          };
+        });
+        commitGesture();
+        pickNote.textContent = byBone ? "Xương · " + joint.name :
+          pickMode.value === "joint" ? "Điểm này chưa có xương. Đã chọn vùng nhỏ." : "Đã chọn vùng quanh điểm bấm.";
+      } else if (mode === "shape" && same && shape()?.region) {
         mutate(region, (operation) => {
           operation.region.center = [...point];
         });
@@ -523,7 +539,7 @@ export function editModelParts(project, scene, object, {
     if (movement > 5) return;
     if (mode === "pose" && poseEditor?.selectAt(event.clientX, event.clientY)) return;
     const hit = preview?.pickPart?.(event.clientX, event.clientY, object.id);
-    if (hit) selectPath(hit.path, hit.point?.toArray?.() ?? hit.point);
+    if (hit) selectPath(hit.path, hit.point?.toArray?.() ?? hit.point, hit.joint);
   }, true);
   viewport.addEventListener("pointercancel", () => { down = null; }, true);
 
@@ -628,6 +644,7 @@ export function editModelParts(project, scene, object, {
       : undefined;
     const largestPart = sorted.reduce((largest, part) =>
       !largest || part.vertexCount > largest.vertexCount ? part : largest, undefined);
+    if (!samplePart && largestPart?.vertexCount > 10000) pickMode.value = "spot";
     const regionPart = keyframe
       ? sorted.find((part) => draftPose?.regions?.some(({ path }) => path === part.path))
       : undefined;

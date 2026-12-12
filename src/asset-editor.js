@@ -1,3 +1,4 @@
+import { weightBrush } from "./weight-brush.js";
 // Asset editor for imported GLB models: size against a reference figure,
 // humanoid auto-rig with draggable joints, bone mapping, rest-joint editing
 // and an animation library that retargets clips between rigs.
@@ -20,7 +21,7 @@ import {
   rigBones,
 } from "./humanoid.js";
 import { bakeStaticMeshes, bindAutoRig, estimateJoints, isSkinned } from "./auto-rig.js";
-import { reachTwoBone, retargetClip } from "./retarget.js";
+import { retargetClip } from "./retarget.js";
 import { POSE_LINKS, bvhToClip, landmarksToClip, smoothTrack, trackVideo } from "./video-mocap.js";
 import { copyableClips, transferRig } from "./rig-transfer.js";
 import { faceClipsFor, graftHead, trimClip, undoGraft } from "./head-graft.js";
@@ -29,7 +30,7 @@ import { installDualQuaternionSkinning, setLinearSkinning } from "./dq-skinning.
 import { modelBounds } from "./bounds.js";
 import { createSoftPanel } from "./asset-soft-panel.js";
 import { gizmoSize, pickRadius } from "./touch.js";
-import { EFFECTORS, LIMBS, PosePrior, applyPose, capturePose, poseFromClip, posesToClip, solvePose } from "./pose-tools.js";
+import { EFFECTORS, LIMBS, PosePrior, applyPose, capturePose, mirrorPose, poseFromClip, posesToClip, reachPoseLimb, solvePose } from "./pose-tools.js";
 
 installDualQuaternionSkinning();
 
@@ -81,6 +82,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   let joints = null,
     staticParts = null,
     rigRoot = null,
+    boundBones = null,
     sharpness = 4,
     smoothing = 4,
     linearSkin = !!asset.linearSkin,
@@ -278,7 +280,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   }
   function markerWorld(key) {
     if (rigState === "draft") return work.localToWorld(new T.Vector3().fromArray(joints[key]));
-    const b = rigState === "bound" ? rigRoot.userData.bones?.[key] : boneFor(key);
+    const b = rigState === "bound" ? boundBones?.[key] : boneFor(key);
     return b ? b.getWorldPosition(new T.Vector3()) : null;
   }
   function buildMarkers() {
@@ -343,10 +345,12 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     }
     return best;
   }
+  const brush = weightBrush({work, cam, canvas: renderer.domElement, markDirty, hint, stopPreview});
   let downAt = null;
   renderer.domElement.addEventListener("pointerdown", (e) => (downAt = [e.clientX, e.clientY]));
   renderer.domElement.addEventListener("pointerup", (e) => {
     if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 4 || gizmo.dragging) return;
+    if (tab === "rig" && brush.stamp(e)) return;
     const editable = rigState === "draft" || jointEdit;
     const m = pickMarker(e);
     if (!m) return;
@@ -379,7 +383,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
 
   // Move a bone's rest position without moving its children or the mesh.
   function moveBoneTo(key, worldPos) {
-    const bone = rigState === "bound" ? rigRoot.userData.bones[key] : boneFor(key);
+    const bone = rigState === "bound" ? boundBones[key] : boneFor(key);
     if (!bone) return;
     const kids = bone.children.filter((c) => c.isBone).map((c) => [c, c.getWorldPosition(new T.Vector3())]);
     bone.position.copy(bone.parent.worldToLocal(worldPos.clone()));
@@ -410,7 +414,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     wrapper.updateMatrixWorld(true);
   }
   // Position tracks carry rest offsets; shift them by each bone's edit.
-  function effectiveClip(clip) {
+  function effectiveClip(clip, direction = 1) {
     const deltas = new Map();
     for (const [b, o] of originalLocals) {
       const now = restLocals.get(b)?.p;
@@ -445,11 +449,16 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     if (rigRoot) restoreBound();
     previewName = "";
   }
-  function play(clip, label) {
+  function play(clip, label, loop = true) {
     stopPreview();
     if (!clip || jointEdit) return;
     mixer = new T.AnimationMixer(work);
-    mixer.clipAction(clip).play();
+    const action = mixer.clipAction(clip);
+    if (!loop) {
+      action.setLoop(T.LoopOnce);
+      action.clampWhenFinished = true;
+    }
+    action.play();
     previewName = label || clip.name;
     playing = true;
     $(".aePlay").textContent = "⏸ Dừng";
@@ -513,6 +522,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
       snapshotRest(rig);
       rig.traverse((b) => b.isBone && originalLocals.set(b, { p: b.position.clone() }));
       rigMap = { ...rig.userData.rigMap };
+      resetPoseLibrary();
       rigState = "rigged";
       copiedFrom = a.name;
       joints = null;
@@ -547,6 +557,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     rigState = "static";
     rigMap = null;
     copiedFrom = null;
+    resetPoseLibrary();
     clips.length = 0;
     removed.clear();
     buildMarkers();
@@ -667,13 +678,14 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     setLinearSkinning(rigRoot, linearSkin);
     const byName = {};
     rigRoot.traverse((n) => n.isBone && (byName[n.name] = n));
-    rigRoot.userData.bones = byName;
+    boundBones = byName;
     for (const c of work.children) c.visible = false;
     work.add(rigRoot);
     boundRest.clear();
     for (const b of Object.values(byName)) boundRest.set(b, { p: b.position.clone(), q: b.quaternion.clone() });
     rigMap = rigRoot.userData.rigMap;
     rigState = "bound";
+    resetPoseLibrary();
     clips.length = 0; // a static mesh had no skeletal clips
     gizmo.detach();
     buildMarkers();
@@ -747,6 +759,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
 
   // --- panels ----------------------------------------------------------------
   function drawPanel() {
+    brush.leave();
     dlg.querySelectorAll("[data-tab]").forEach((b) => b.classList.toggle("on", b.dataset.tab === tab));
     if (tab === "size") drawSize();
     else if (tab === "rig") drawRig();
@@ -875,6 +888,10 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     }
     panel.innerHTML = html;
     const on = (id, ev, fn) => panel.querySelector(id) && (panel.querySelector(id)[ev] = fn);
+    if (rigState === "bound" || rigState === "rigged") {
+      brush.mount(panel.querySelector(".aeSec"), rigBones(rigRoot || work).map(b => b.name),
+        rigMap?.[activeMarker?.userData.key] || rigMap?.LeftForeArm);
+    }
     on("#aeAuto", "onclick", startAutoRig);
     on("#aeCopyRig", "onclick", () => copyRig(panel.querySelector("#aeCopyFrom").value, panel.querySelector("#aeCopyClips").checked));
     on("#aeUncopy", "onclick", removeCopiedRig);
@@ -1134,22 +1151,33 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   let poseNow = null,
     poseSel = null,
     poseMode = "pull",
-    natural = 0.5,
+    natural = 0.25,
     poseBase = null,
     dragPins = null,
     prior = null,
-    priorKey = "";
+    priorKey = "",
+    poseSource = null,
+    poseSourceTime = 0;
   const pins = new Set(["LeftFoot", "RightFoot"]);
-  const poseKeys = []; // {pose, time}
-  const poseOpt = { name: "", interpolation: "smooth", loop: true, inPlace: true };
+  const poseHistory = [];
+  const poseLibrary = structuredClone(asset.poseLibrary?.poses || []);
+  const poseSequence = structuredClone(asset.poseLibrary?.sequence || []).filter((key) => poseLibrary.some((p) => p.id === key.id));
+  const poseOpt = { name: "", interpolation: "smooth", loop: true, inPlace: true, ...asset.poseLibrary?.options };
+  let poseId = poseLibrary.reduce((max, p) => Math.max(max, p.id), 0);
+  let activePose = poseLibrary[0]?.id;
+  function resetPoseLibrary() {
+    poseLibrary.length = poseSequence.length = poseHistory.length = 0;
+    activePose = poseNow = poseSel = prior = poseSource = null;
+    poseSourceTime = 0;
+  }
   const PIN_LABEL = { LeftHand: "Tay trái", RightHand: "Tay phải", LeftFoot: "Chân trái", RightFoot: "Chân phải" };
   const poseReady = () => (rigState === "rigged" || rigState === "bound") && rigMap && !missingCore(rigMap).length;
-  const slotBone = (key) => (rigState === "bound" ? rigRoot?.userData.bones?.[key] : boneFor(key)) || null;
+  const slotBone = (key) => (rigState === "bound" ? boundBones?.[key] : boneFor(key)) || null;
   const slotBones = () => Object.fromEntries(SLOTS.map(([k]) => [k, slotBone(k)]).filter(([, b]) => b));
   function poseBones() {
     const list = [],
       seen = new Set();
-    (rigState === "bound" ? rigRoot : work).traverse((n) => {
+    (rigRoot || work).traverse((n) => {
       if (n.isBone && !seen.has(n.name)) {
         seen.add(n.name);
         list.push(n);
@@ -1211,6 +1239,8 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     const b = slotBone(key);
     if (!b) return;
     poseSel = key;
+    const joint = panel.querySelector("#aePoseJoint");
+    if (joint) joint.value = key;
     work.updateMatrixWorld(true);
     poseProxy.position.copy(b.getWorldPosition(new T.Vector3()));
     poseProxy.quaternion.copy(b.getWorldQuaternion(new T.Quaternion()));
@@ -1237,6 +1267,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
       for (const k of pins) if (k !== poseSel && slotBone(k)) dragPins[k] = slotBone(k).getWorldPosition(new T.Vector3());
     } else {
       poseNow = capturePose(bones, hips);
+      if (poseBase && poseChanged(poseBase, poseNow)) rememberPose(poseBase);
       poseBase = dragPins = null;
       // The gizmo stays on the joint, which IK may have moved.
       const b = slotBone(poseSel);
@@ -1253,6 +1284,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
       hips = hipsBone(),
       slots = slotBones();
     if (gizmo.mode === "rotate") {
+      applyPose(poseBase, bones, hips);
       const parent = b.parent.getWorldQuaternion(new T.Quaternion());
       b.quaternion.copy(parent.invert().multiply(poseProxy.quaternion));
       b.updateMatrixWorld(true);
@@ -1261,7 +1293,10 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
         const chain = LIMBS[k];
         if (!chain || chain.includes(poseSel)) continue;
         const [x, y, z] = chain.map((s) => slots[s]);
-        if (x && y && z) reachTwoBone(x, y, z, goal);
+        if (x && y && z) {
+          const pole = new T.Vector3(0, k.endsWith("Hand") ? -0.35 : 0, k.endsWith("Hand") ? -1 : 1);
+          reachPoseLimb(x, y, z, goal, pole.applyQuaternion(work.getWorldQuaternion(new T.Quaternion())));
+        }
       }
     } else {
       const usePrior = natural > 0 ? getPrior() : null;
@@ -1271,6 +1306,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
         hips,
         base: poseBase,
         targets: { ...dragPins, [poseSel]: poseProxy.position.clone() },
+        active: poseSel,
         prior: usePrior?.size ? usePrior : null,
         natural,
         space: work,
@@ -1278,18 +1314,65 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     }
     refreshMarkers();
   }
-  function poseClip() {
-    if (poseKeys.length < 2) throw Error("Cần ít nhất 2 pose khoá.");
-    const hips = hipsBone();
-    const saved = capturePose(poseBones(), hips);
+  function poseChanged(a, b) {
+    return a.hips?.some((v, i) => Math.abs(v - b.hips[i]) > 1e-6) ||
+      Object.entries(a.q).some(([name, values]) => {
+        const q = b.q[name];
+        if (!q) return true;
+        const sign = values.reduce((dot, v, i) => dot + v * q[i], 0) < 0 ? -1 : 1;
+        return values.some((v, i) => Math.abs(v - sign * q[i]) > 1e-5);
+      });
+  }
+  function rememberPose(pose) {
+    poseHistory.push(pose);
+    if (poseHistory.length > 30) poseHistory.shift();
+    const undo = panel.querySelector("#aePoseUndo");
+    if (undo) undo.disabled = false;
+  }
+  function currentPose() {
+    if (mixer && poseNow) return poseNow;
+    return capturePose(poseBones(), hipsBone());
+  }
+  function editPose(apply, record = true) {
+    const previous = currentPose();
+    stopPreview();
     restAll();
+    apply();
+    poseNow = capturePose(poseBones(), hipsBone());
+    if (record && poseChanged(previous, poseNow)) rememberPose(previous);
+    if (poseSel) selectPoseSlot(poseSel);
+    refreshMarkers();
+  }
+  function addLibraryPose(pose, name = "") {
+    const base = name.slice(0, 60) || "Dáng " + (poseId + 1);
+    const used = new Set(poseLibrary.map((p) => p.name));
+    let unique = base;
+    for (let n = 2; used.has(unique); n++) unique = base.slice(0, 54) + " " + n;
+    const entry = { id: ++poseId, name: unique, pose };
+    poseLibrary.push(entry);
+    activePose = entry.id;
+    markDirty();
+  }
+  function poseClip() {
+    if (poseSequence.length < 2) throw Error("Cần ít nhất 2 dáng trong chuỗi.");
+    const bones = poseBones();
+    const hips = hipsBone();
+    const saved = capturePose(bones, hips);
+    restAll();
+    const rest = capturePose(bones, hips);
     hips.parent.updateMatrixWorld(true);
     const hipsParent = hips.parent.matrixWorld.clone();
-    applyPose(saved, poseBones(), hips);
-    return posesToClip(poseKeys, {
+    applyPose(saved, bones, hips);
+    let time = 0;
+    const keys = poseSequence.map((key, i) => ({
+      pose: poseLibrary.find((p) => p.id === key.id).pose,
+      time: i === 0 ? 0 : (time += key.gap),
+    }));
+    return posesToClip(keys, {
       name: poseOpt.name.trim() || "Pose " + (clips.length + 1),
       hips: hips.name,
       hipsParent,
+      rest,
       inPlace: poseOpt.inPlace,
       loop: poseOpt.loop,
       interpolation: poseOpt.interpolation,
@@ -1305,6 +1388,9 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     const face = new Set(faceOnlyClips(kept.map((c) => c.clip), work));
     const body = kept.filter((c) => !face.has(c.clip.name));
     const learned = prior && priorKey ? prior.size : 0;
+    const selected = poseLibrary.find((p) => p.id === activePose);
+    const availableSlots = Object.keys(slotBones());
+    if (!kept.includes(poseSource)) poseSource = kept[0];
     panel.innerHTML =
       '<section class="aeSec"><h3>Chỉnh dáng</h3>' +
       '<div class="aeSeg" role="group" aria-label="Cách chỉnh"><button type="button" data-pmode="pull"' + (poseMode === "pull" ? ' class="on"' : "") + '>Kéo điểm</button><button type="button" data-pmode="rotate"' + (poseMode === "rotate" ? ' class="on"' : "") + ">Xoay khớp</button></div>" +
@@ -1313,6 +1399,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
         ? "Bấm chấm lớn (tay, chân, hông, đầu) rồi kéo: cả người tự xoay theo cho tự nhiên. Chấm đỏ là điểm đang ghim, đứng yên khi kéo chỗ khác."
         : "Bấm một chấm khớp rồi kéo vòng tròn để xoay riêng khớp đó.") +
       "</p>" +
+      '<label class="vnField">Khớp<select id="aePoseJoint"><option value="">Chọn khớp</option>' + availableSlots.map((k) => '<option value="' + k + '"' + (k === poseSel ? " selected" : "") + '>' + esc(SLOT_LABEL[k]) + '</option>').join("") + '</select></label>' +
       '<label class="vnField">Độ tự nhiên · ' + Math.round(natural * 100) + '%<input type="range" id="aeNatural" min="0" max="1" step="0.05" value="' + natural + '"' + (body.length ? "" : " disabled") + "></label>" +
       '<p class="meta">' +
       (body.length
@@ -1324,29 +1411,35 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
         .map(([k, l]) => '<label class="aeCheck"><input type="checkbox" data-pin="' + k + '"' + (pins.has(k) ? " checked" : "") + "> " + l + "</label>")
         .join("") +
       "</div>" +
-      '<div class="aeRow"><button type="button" class="outline" id="aePoseRest">Về dáng gốc</button></div>' +
+      '<div class="aeRow"><button type="button" class="outline" id="aePoseRest">Về dáng gốc</button><button type="button" class="outline" id="aePoseUndo"' + (poseHistory.length ? "" : " disabled") + '>Hoàn tác dáng</button></div>' +
       (kept.length
-        ? '<div class="aeRow"><select id="aePoseClip" aria-label="Lấy dáng từ clip">' + kept.map((c) => '<option value="' + clips.indexOf(c) + '">' + esc(c.name) + "</option>").join("") + '</select><input type="number" id="aePoseAt" min="0" step="0.1" value="0" aria-label="Giây"><button type="button" class="outline" id="aePoseTake">Lấy dáng</button></div>'
+        ? '<div class="aeRow"><select id="aePoseClip" aria-label="Lấy dáng từ clip">' + kept.map((c) => '<option value="' + clips.indexOf(c) + '"' + (c === poseSource ? " selected" : "") + ">" + esc(c.name) + "</option>").join("") + '</select><input type="number" id="aePoseAt" min="0" step="0.1" value="' + poseSourceTime + '" aria-label="Giây"><button type="button" class="outline" id="aePoseTake">Lấy dáng</button></div>'
         : "") +
       "</section>" +
-      '<section class="aeSec"><h3>Pose khoá (' + poseKeys.length + ")</h3>" +
-      (poseKeys.length
-        ? '<div class="aeClips">' +
-          poseKeys
-            .map(
-              (k, i) =>
-                '<div class="aeClip"><button type="button" class="ic" data-pload="' + i + '" title="Đặt nhân vật về pose này">●</button><span class="aePoseName">Pose ' + (i + 1) + (i === 0 ? " · gốc" : "") + '</span><input type="number" data-ptime="' + i + '" min="0" step="0.1" value="' + k.time.toFixed(2) + '" aria-label="Thời điểm (giây)"><button type="button" class="ic" data-pset="' + i + '" title="Ghi đè bằng dáng hiện tại" aria-label="Ghi đè">⟳</button><button type="button" class="ic" data-pdel="' + i + '" title="Xoá pose" aria-label="Xoá pose">✕</button></div>',
-            )
-            .join("") +
-          "</div>"
-        : '<p class="meta">Chỉnh dáng xong thì thêm làm pose khoá. Pose 1 là dáng gốc; thêm pose 2, 3, 4… với thời điểm (giây) của từng pose.</p>') +
-      '<button type="button" class="outline" id="aePoseAdd">＋ Thêm pose từ dáng hiện tại</button></section>' +
-      '<section class="aeSec"><h3>Tạo animation tại chỗ</h3>' +
+      '<section class="aeSec"><h3>Thư viện dáng</h3>' +
+      (!selected ? '<p class="meta">Lưu các dáng trước, rồi dùng chúng để ghép animation.</p>' :
+        '<label class="vnField">Dáng đã lưu<select id="aePoseLibrary">' + poseLibrary.map((p) => '<option value="' + p.id + '"' + (p.id === activePose ? " selected" : "") + '>' + esc(p.name) + '</option>').join("") + '</select></label>' +
+        '<label class="vnField">Tên dáng<input type="text" id="aePoseLabel" maxlength="60" value="' + esc(selected.name) + '"></label>' +
+        '<div class="aeRow"><button type="button" class="outline" id="aePoseLoad">Đặt dáng</button><button type="button" class="outline" id="aePoseUpdate">Ghi lại</button><button type="button" class="outline" id="aePoseDuplicate">Nhân bản</button><button type="button" class="outline" id="aePoseDelete">Xoá</button></div>') +
+      '<div class="aeRow"><button type="button" class="accent" id="aePoseCapture">＋ Lưu dáng hiện tại</button><button type="button" class="outline" id="aePoseMirror">Lưu dáng đối xứng</button></div></section>' +
+      '<section class="aeSec"><h3>Chuỗi animation</h3>' +
+      (poseSequence.length ? '<div class="aeClips">' + poseSequence.map((key, i) => {
+        const label = poseLibrary.find((p) => p.id === key.id).name;
+        return '<div class="aeClip" style="grid-template-columns:30px minmax(0,1fr) 62px 30px 30px 30px">' +
+          '<button type="button" class="ic" data-key-show="' + i + '" aria-label="Đặt dáng ' + esc(label) + '" title="Đặt dáng">●</button>' +
+          '<span class="aePoseName">' + esc(label) + '</span>' +
+          (i === 0 ? '<span class="meta">Bắt đầu</span>' : '<input type="number" data-key-gap="' + i + '" min="0.05" max="30" step="0.05" value="' + key.gap + '" title="Số giây từ dáng trước" aria-label="Số giây từ dáng trước">') +
+          '<button type="button" class="ic" data-key-up="' + i + '" aria-label="Đưa lên" title="Đưa lên"' + (i === 0 ? ' disabled' : '') + '>↑</button>' +
+          '<button type="button" class="ic" data-key-down="' + i + '" aria-label="Đưa xuống" title="Đưa xuống"' + (i === poseSequence.length - 1 ? ' disabled' : '') + '>↓</button>' +
+          '<button type="button" class="ic" data-key-remove="' + i + '" aria-label="Bỏ khỏi chuỗi" title="Bỏ khỏi chuỗi">✕</button></div>';
+      }).join("") + '</div>' : '<p class="meta">Chọn một dáng trong thư viện rồi thêm vào chuỗi.</p>') +
+      '<button type="button" class="outline" id="aePoseAppend"' + (!selected ? ' disabled' : '') + '>＋ Thêm dáng đã chọn vào chuỗi</button>' +
+      '</section><section class="aeSec"><h3>Tạo clip</h3>' +
       '<label class="vnField">Tên clip<input id="aePoseName" maxlength="60" placeholder="Pose ' + (clips.length + 1) + '" value="' + esc(poseOpt.name) + '"></label>' +
       '<label class="vnField">Chuyển giữa các pose<select id="aePoseInterp"><option value="smooth">Êm (chậm lại ở mỗi pose)</option><option value="spline">Liền mạch (đường cong)</option><option value="linear">Đều</option></select></label>' +
       '<label class="aeCheck"><input type="checkbox" id="aePoseLoop"' + (poseOpt.loop ? " checked" : "") + "> Lặp lại (quay về pose 1)</label>" +
       '<label class="aeCheck"><input type="checkbox" id="aePoseInPlace"' + (poseOpt.inPlace ? " checked" : "") + "> Tại chỗ (hông không trôi ngang)</label>" +
-      '<div class="aeRow"><button type="button" class="outline" id="aePosePlay"' + (poseKeys.length < 2 ? " disabled" : "") + '>▶ Xem thử</button><button type="button" class="accent" id="aePoseMake"' + (poseKeys.length < 2 ? " disabled" : "") + ">＋ Tạo clip</button></div></section>";
+      '<div class="aeRow"><button type="button" class="outline" id="aePosePlay"' + (poseSequence.length < 2 ? " disabled" : "") + '>▶ Xem thử</button><button type="button" class="accent" id="aePoseMake"' + (poseSequence.length < 2 ? " disabled" : "") + ">＋ Tạo clip</button></div></section>";
     paintPoseMarkers();
     const q = (sel) => panel.querySelector(sel);
     panel.querySelectorAll("[data-pmode]").forEach(
@@ -1368,76 +1461,138 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
           paintPoseMarkers();
         }),
     );
-    const afterPose = () => {
-      poseNow = capturePose(poseBones(), hipsBone());
-      if (poseSel) selectPoseSlot(poseSel);
-      refreshMarkers();
-    };
-    q("#aePoseRest").onclick = () => {
-      stopPreview();
-      restAll();
-      afterPose();
-    };
-    if (q("#aePoseTake"))
-      q("#aePoseTake").onclick = () => {
-        stopPreview();
-        restAll();
-        const c = clips[+q("#aePoseClip").value];
-        poseFromClip(effectiveClip(c.clip), Math.max(0, +q("#aePoseAt").value || 0), poseBones(), hipsBone());
-        afterPose();
-      };
-    q("#aePoseAdd").onclick = () => {
-      if (mixer) {
-        stopPreview();
-        if (poseNow) applyPose(poseNow, poseBones(), hipsBone());
-      }
-      const last = poseKeys[poseKeys.length - 1];
-      poseKeys.push({ pose: capturePose(poseBones(), hipsBone()), time: last ? +(last.time + 0.8).toFixed(2) : 0 });
+    const update = () => {
+      markDirty();
       drawPose();
     };
-    panel.querySelectorAll("[data-pload]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          stopPreview();
-          applyPose(poseKeys[+b.dataset.pload].pose, poseBones(), hipsBone());
-          afterPose();
-        }),
-    );
-    panel.querySelectorAll("[data-pset]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          if (mixer) return tell("Dừng xem thử và chỉnh dáng trước khi ghi đè.");
-          poseKeys[+b.dataset.pset].pose = capturePose(poseBones(), hipsBone());
-          tell("Đã ghi đè Pose " + (+b.dataset.pset + 1) + ".");
-        }),
-    );
-    panel.querySelectorAll("[data-ptime]").forEach(
-      (inp) =>
-        (inp.onchange = () => {
-          const v = Math.max(0, +inp.value || 0);
-          poseKeys[+inp.dataset.ptime].time = v;
-          poseKeys.sort((a, b) => a.time - b.time);
-          drawPose();
-        }),
-    );
-    panel.querySelectorAll("[data-pdel]").forEach(
-      (b) =>
-        (b.onclick = () => {
-          poseKeys.splice(+b.dataset.pdel, 1);
-          drawPose();
-        }),
-    );
-    q("#aePoseName").oninput = (e) => (poseOpt.name = e.target.value);
+    const show = (p) => editPose(() => applyPose(p, poseBones(), hipsBone()));
+    q("#aePoseJoint").onchange = (e) => {
+      if (e.target.value) selectPoseSlot(e.target.value);
+      else {
+        poseSel = null;
+        gizmo.detach();
+        paintPoseMarkers();
+        hint("");
+      }
+    };
+    q("#aePoseRest").onclick = () => editPose(() => {});
+    q("#aePoseUndo").onclick = () => {
+      const previous = poseHistory.pop();
+      if (!previous) return;
+      editPose(() => applyPose(previous, poseBones(), hipsBone()), false);
+      q("#aePoseUndo").disabled = !poseHistory.length;
+    };
+    if (poseSource) {
+      q("#aePoseClip").onchange = (e) => (poseSource = clips[+e.target.value]);
+      q("#aePoseAt").oninput = (e) => (poseSourceTime = Math.max(0, +e.target.value || 0));
+      q("#aePoseTake").onclick = () => editPose(() => {
+        poseFromClip(effectiveClip(poseSource.clip), poseSourceTime, poseBones(), hipsBone());
+      });
+    }
+    q("#aePoseCapture").onclick = () => {
+      addLibraryPose(currentPose());
+      drawPose();
+    };
+    q("#aePoseMirror").onclick = () => {
+      const current = currentPose();
+      const bones = poseBones();
+      const hips = hipsBone();
+      stopPreview();
+      restAll();
+      const rest = capturePose(bones, hips);
+      const result = mirrorPose(current, rest, { slots: slotBones(), bones, hips, space: work });
+      applyPose(current, bones, hips);
+      addLibraryPose(result, (selected?.name || "Dáng " + (poseId + 1)) + " · đối xứng");
+      show(result);
+      drawPose();
+    };
+    if (selected) {
+      q("#aePoseLibrary").onchange = (e) => {
+        activePose = +e.target.value;
+        show(poseLibrary.find((p) => p.id === activePose).pose);
+        drawPose();
+      };
+      q("#aePoseLabel").onchange = (e) => {
+        const name = e.target.value.trim();
+        if (!name || poseLibrary.some((p) => p !== selected && p.name === name)) {
+          e.target.value = selected.name;
+          return tell("Tên dáng trống hoặc bị trùng.");
+        }
+        if (name !== selected.name) {
+          selected.name = name;
+          q("#aePoseLibrary").selectedOptions[0].textContent = name;
+          poseSequence.forEach((key, i) => {
+            if (key.id !== selected.id) return;
+            const button = q('[data-key-show="' + i + '"]');
+            button.setAttribute("aria-label", "Đặt dáng " + name);
+            button.nextElementSibling.textContent = name;
+          });
+          markDirty();
+        }
+      };
+      q("#aePoseLoad").onclick = () => show(selected.pose);
+      q("#aePoseUpdate").onclick = () => {
+        selected.pose = currentPose();
+        markDirty();
+        tell("Đã ghi lại dáng “" + selected.name + "”.");
+      };
+      q("#aePoseDuplicate").onclick = () => {
+        addLibraryPose(selected.pose, selected.name + " · bản sao");
+        show(selected.pose);
+        drawPose();
+      };
+      q("#aePoseDelete").onclick = () => {
+        if (poseSequence.some((key) => key.id === selected.id)) return tell("Bỏ dáng này khỏi chuỗi trước khi xoá.");
+        poseLibrary.splice(poseLibrary.indexOf(selected), 1);
+        activePose = poseLibrary[0]?.id;
+        update();
+      };
+      q("#aePoseAppend").onclick = () => {
+        poseSequence.push({ id: selected.id, gap: poseSequence.length ? 0.8 : 0 });
+        update();
+      };
+    }
+    panel.querySelectorAll("[data-key-show]").forEach((b) => (b.onclick = () => {
+      activePose = poseSequence[+b.dataset.keyShow].id;
+      show(poseLibrary.find((p) => p.id === activePose).pose);
+      drawPose();
+    }));
+    panel.querySelectorAll("[data-key-gap]").forEach((inp) => (inp.onchange = () => {
+      const key = poseSequence[+inp.dataset.keyGap];
+      key.gap = Math.min(30, Math.max(0.05, +inp.value || 0.8));
+      inp.value = key.gap;
+      markDirty();
+    }));
+    const moveKey = (from, to) => {
+      const here = poseSequence[from];
+      const there = poseSequence[to];
+      if (!there) return;
+      [here.id, there.id] = [there.id, here.id];
+      update();
+    };
+    panel.querySelectorAll("[data-key-up]").forEach((b) => (b.onclick = () => moveKey(+b.dataset.keyUp, +b.dataset.keyUp - 1)));
+    panel.querySelectorAll("[data-key-down]").forEach((b) => (b.onclick = () => moveKey(+b.dataset.keyDown, +b.dataset.keyDown + 1)));
+    panel.querySelectorAll("[data-key-remove]").forEach((b) => (b.onclick = () => {
+      poseSequence.splice(+b.dataset.keyRemove, 1);
+      update();
+    }));
     q("#aePoseInterp").value = poseOpt.interpolation;
-    q("#aePoseInterp").onchange = (e) => (poseOpt.interpolation = e.target.value);
-    q("#aePoseLoop").onchange = (e) => (poseOpt.loop = e.target.checked);
-    q("#aePoseInPlace").onchange = (e) => (poseOpt.inPlace = e.target.checked);
+    q("#aePoseName").oninput = (e) => {
+      poseOpt.name = e.target.value;
+      markDirty();
+    };
+    for (const [selector, key] of [["#aePoseInterp", "interpolation"], ["#aePoseLoop", "loop"], ["#aePoseInPlace", "inPlace"]]) {
+      q(selector).onchange = (e) => {
+        poseOpt[key] = e.target.type === "checkbox" ? e.target.checked : e.target.value;
+        markDirty();
+      };
+    }
     q("#aePosePlay").onclick = () => {
       try {
         if (!mixer) poseNow = capturePose(poseBones(), hipsBone());
         gizmo.detach();
         const clip = poseClip();
-        play(clip, "Xem thử · " + clip.name);
+        play(clip, "Xem thử · " + clip.name, poseOpt.loop);
         hint("Bấm một chấm khớp để quay lại chỉnh dáng.");
       } catch (e) {
         tell(e.message);
@@ -1451,10 +1606,10 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
         let name = clip.name;
         for (let n = 2; used.has(name); n++) name = clip.name + " " + n;
         clip.name = name;
-        clips.push({ clip, name, orig: null });
+        clips.push({ clip: effectiveClip(clip, -1), name, orig: null });
         markDirty();
         gizmo.detach();
-        play(clip, name);
+        play(clip, name, poseOpt.loop);
         tell("Đã tạo clip “" + name + "” (" + clip.duration.toFixed(2) + " s). Bấm Lưu để ghi vào asset.");
         drawPose();
       } catch (e) {
@@ -1603,6 +1758,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   // --- save --------------------------------------------------------------
   async function save(asNew) {
     try {
+      brush.leave();
       status("Đang đóng gói GLB…");
       $(".aeSave").disabled = $(".aeSaveNew").disabled = true;
       stopPreview();
@@ -1611,12 +1767,20 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
       wrapper.updateMatrixWorld(true);
       const bake = new T.Matrix4().multiplyMatrices(wrapper.matrix, work.matrix);
       const softRegions = softPanel.exportRegions(bake);
-      const source = rigState === "bound" ? [rigRoot] : work.children.filter((c) => c.visible);
-      const objects = source.map((o) => {
-        const c = cloneRig(o);
-        c.applyMatrix4(bake);
-        return c;
-      });
+      // Full-Head and many Blender exports put the armature and each
+      // skinned mesh in sibling roots. Clone their graph in one pass so
+      // SkeletonUtils can resolve every joint against the same clone.
+      const graph = cloneRig(rigState === "bound" ? rigRoot : work);
+      const objects = rigState === "bound" ? [graph] : graph.children.filter(c => c.visible);
+      for (const root of objects) {
+        delete root.userData.bones;
+        root.applyMatrix4(bake);
+      }
+      const included = new Set();
+      for (const root of objects) root.traverse(n => included.add(n));
+      for (const node of included)
+        if (node.isSkinnedMesh && node.skeleton.bones.some(b => !included.has(b)))
+          throw Error("Thiếu xương liên kết với " + node.name + ". Hãy kiểm tra lại rig trước khi lưu.");
       const kept = clips.filter((c) => !removed.has(c));
       const animations = kept.map((c) => {
         const clip = effectiveClip(c.clip).clone();
@@ -1634,6 +1798,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
         asNew,
         linearSkin,
         softBody: softRegions.length ? { regions: softRegions } : undefined,
+        poseLibrary: poseLibrary.length ? { poses: poseLibrary, sequence: poseSequence, options: poseOpt } : undefined,
       });
       dirty = false;
       close();
@@ -1673,7 +1838,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
     last = now;
     if (mixer && playing) mixer.update(dt);
     if (refMixer && playing) refMixer.update(dt);
-    softPanel.step(playing || !mixer ? dt : 0);
+    softPanel.step(dt);
     if (mixer || jointEdit || tab === "pose") refreshMarkers();
     orbit.update();
     renderer.render(scene, cam);
@@ -1681,6 +1846,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   function close() {
     if (dirty && !confirm("Đóng Asset editor và bỏ các thay đổi chưa lưu?")) return;
     cancelAnimationFrame(raf);
+    brush.leave();
     softPanel.dispose();
     ro.disconnect();
     gizmo.dispose();
@@ -1704,6 +1870,7 @@ export async function openAssetEditor({ asset, project, readGlb, onSave, onImpor
   dlg.querySelectorAll("[data-tab]").forEach(
     (b) =>
       (b.onclick = () => {
+        brush.leave();
         if (rigState === "draft" && b.dataset.tab !== "rig") {
           tell("Hoàn tất bước Gắn xương trước khi rời tab Rig.");
           return;

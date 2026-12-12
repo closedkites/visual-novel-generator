@@ -29,11 +29,16 @@ vec4 dqQuat( mat3 m ) {
 vec4 dqMul( vec4 a, vec4 b ) {
 	return vec4( a.w * b.xyz + b.w * a.xyz + cross( a.xyz, b.xyz ), a.w * b.w - dot( a.xyz, b.xyz ) );
 }
-float dqScaleError( mat4 m ) {
-	vec3 s = vec3( length( m[0].xyz ), length( m[1].xyz ), length( m[2].xyz ) );
-	return max( max( abs( s.x - 1.0 ), abs( s.y - 1.0 ) ), abs( s.z - 1.0 ) );
+float dqRigidError( mat4 m ) {
+	vec3 x = m[0].xyz, y = m[1].xyz, z = m[2].xyz;
+	vec3 scaleError = abs( vec3( dot( x, x ), dot( y, y ), dot( z, z ) ) - 1.0 );
+	vec3 shearError = abs( vec3( dot( x, y ), dot( x, z ), dot( y, z ) ) );
+	vec3 error = max( scaleError, shearError );
+	float handednessError = abs( dot( cross( x, y ), z ) - 1.0 );
+	return max( max( max( error.x, error.y ), error.z ), handednessError );
 }
 void dqAdd( mat4 m, float w, vec4 pivot, inout vec4 real, inout vec4 dual ) {
+	if ( w <= 0.0 ) return;
 	vec4 q = normalize( dqQuat( mat3( m ) ) );
 	if ( dot( q, pivot ) < 0.0 ) q = - q;
 	vec4 d = 0.5 * dqMul( vec4( m[3].xyz, 0.0 ), q );
@@ -54,13 +59,20 @@ const base = /* glsl */ `
 	mat4 boneMatW = getBoneMatrix( skinIndex.w );
 	#ifndef LINEAR_SKINNING
 		float dqScale = max(
-			max( skinWeight.x > 0.0 ? dqScaleError( boneMatX ) : 0.0, skinWeight.y > 0.0 ? dqScaleError( boneMatY ) : 0.0 ),
-			max( skinWeight.z > 0.0 ? dqScaleError( boneMatZ ) : 0.0, skinWeight.w > 0.0 ? dqScaleError( boneMatW ) : 0.0 ) );
-		bool dqUse = dqScale < 0.02;
+			max( skinWeight.x > 0.0 ? dqRigidError( boneMatX ) : 0.0, skinWeight.y > 0.0 ? dqRigidError( boneMatY ) : 0.0 ),
+			max( skinWeight.z > 0.0 ? dqRigidError( boneMatZ ) : 0.0, skinWeight.w > 0.0 ? dqRigidError( boneMatW ) : 0.0 ) );
+		bool dqUse = dqScale < 0.005;
 		vec4 dqReal = vec4( 0.0 );
 		vec4 dqDual = vec4( 0.0 );
 		if ( dqUse ) {
-			vec4 pivot = normalize( dqQuat( mat3( boneMatX ) ) );
+			float strongest = max( max( skinWeight.x, skinWeight.y ), max( skinWeight.z, skinWeight.w ) );
+			mat4 pivotBone = boneMatX;
+			if ( skinWeight.x < strongest ) {
+				if ( skinWeight.y == strongest ) pivotBone = boneMatY;
+				else if ( skinWeight.z == strongest ) pivotBone = boneMatZ;
+				else pivotBone = boneMatW;
+			}
+			vec4 pivot = normalize( dqQuat( mat3( pivotBone ) ) );
 			dqAdd( boneMatX, skinWeight.x, pivot, dqReal, dqDual );
 			dqAdd( boneMatY, skinWeight.y, pivot, dqReal, dqDual );
 			dqAdd( boneMatZ, skinWeight.z, pivot, dqReal, dqDual );
@@ -70,6 +82,7 @@ const base = /* glsl */ `
 			if ( dqUse ) {
 				dqReal /= len;
 				dqDual /= len;
+				dqDual -= dqReal * dot( dqReal, dqDual );
 			}
 		}
 		vec3 dqMove = 2.0 * ( dqReal.w * dqDual.xyz - dqDual.w * dqReal.xyz + cross( dqReal.xyz, dqDual.xyz ) );

@@ -1,3 +1,4 @@
+import { scenePackage, playerParts, readBoot } from "./player-export.js";
 import { EditHistory, restoreData } from "./edit-history.js";
 import { editPoseKey as openPoseKeyEditor } from "./edit-pose-key.js";
 import { editLiveTimeline } from "./live-timeline.js";
@@ -57,6 +58,7 @@ import { readEmbeddedGlb } from "./embedded-gltf.js";
 import { jsonParts, parseJsonBlob } from "./big-json.js";
 import { roomForFiles } from "./storage-health.js";
 import { longPress } from "./touch.js";
+import { contactPartners, connectCharacters } from "./contacts.js";
 import { rigOf } from "./ik-pins.js";
 import { autoMapBones, rigBones, missingCore } from "./humanoid.js";
 import {
@@ -118,9 +120,9 @@ const icon = (k) =>
   '<svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"><path d="' +
   paths[k] +
   '"/></svg>';
-const pristine = "<!doctype html>" + document.documentElement.outerHTML;
-const boot = JSON.parse($("bootData").textContent),
+const boot = readBoot(document),
   embedded = !!boot;
+const pristine = embedded ? "" : "<!doctype html>" + document.documentElement.outerHTML;
 let project = boot ? openStudioProject(boot.project || boot) : null,
   index = 0,
   selected,
@@ -456,7 +458,12 @@ function stepSceneHistory(direction) {
   const oldId = scene().id,
     oldCamera = JSON.stringify(scene().camera);
   const orbit = world?.cameraPose();
-  restoreData(authoredProject(), value);
+  // An edited GLB can keep its ID but have different bytes. The parsed
+  // model cache is keyed by asset identity, so replace changed assets.
+  const restoredAssets = new Map(value.assets.map(a => [a.id, a]));
+  const owner = authoredProject();
+  owner.assets = owner.assets.filter(a => a.kind !== "glb" || a.data === restoredAssets.get(a.id)?.data);
+  restoreData(owner, value);
   editOrigin = null;
   if (sourceProject) {
     applyLanguage(runtimeLanguage, true);
@@ -1009,7 +1016,8 @@ function launchRun(resume, preferences) {
     view = "scene";
     ensureWorld();
     document.body.classList.remove("vnMode");
-    start();
+    if (runtimeMode === "single") start(0, 0);
+    else start();
   }
   if (
     resume &&
@@ -1378,6 +1386,8 @@ $("projectShelf").onclick = async () => {
   }
 };
 function tell(msg) {
+  const hint = document.querySelector("dialog.assetEditor[open] .aeHint");
+  if (hint) hint.textContent = msg;
   $("toast").textContent = msg;
   $("toast").hidden = false;
   clearTimeout(toastTimer);
@@ -1467,26 +1477,30 @@ function download(data, name, type) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 function toPlayer(mode) {
-  const outputProject =
-    project.gameShell?.allowVietnamese === false
-      ? localizeProject(project, "en")
-      : project;
-  if (outputProject !== project)
-    outputProject.localization = { sourceLanguage: "en", translations: {} };
-  const slot = '<script id="bootData" type="application/json">null</script>';
-  const at = pristine.indexOf(slot);
-  return [
-    pristine.slice(0, at) + '<script id="bootData" type="application/json">',
-    ...jsonParts({ mode, project: outputProject }, { escapeLt: true }),
-    "</script>" + pristine.slice(at + slot.length),
-  ];
+  let output = mode === "single" ? scenePackage(project, scene(), storyNode) : project;
+  if (output.gameShell?.allowVietnamese === false) {
+    output = localizeProject(output, "en");
+    output.localization = { sourceLanguage: "en", translations: {} };
+  }
+  // Run the same checks as the offline player before starting a download.
+  // Skip binary cloning while isolating any migrations from the editor.
+  const {assets, media, ...content} = output;
+  const checked = validate({
+    ...structuredClone(content), assets: assets.map(a => ({...a})), media: media.map(m => ({...m})),
+  });
+  return playerParts(pristine, { mode, project: checked });
 }
 function exportDialog() {
   modal(
     "Xuất project",
     '<button class="choice" type="button" id="outGame"><strong>Game visual novel HTML</strong><small>Truyện, lựa chọn, tranh và các game scene liên kết.</small></button><button class="choice" type="button" id="outHtml"><strong>Minigame HTML</strong><small>Chơi riêng chuỗi game scene 3D.</small></button><button class="choice" type="button" id="outJson"><strong>Project JSON</strong><small>Toàn bộ nội dung để sao lưu và tiếp tục biên tập.</small></button>',
   );
+  if (view === "scene")
+    $("outHtml").insertAdjacentHTML("beforebegin",
+      '<button class="choice" type="button" id="outScene"><strong>Scene đang chọn · HTML</strong><small>' +
+      esc(scene().name) + ' và các nhánh hội thoại liên kết. Chỉ kèm asset cần dùng.</small></button>');
   for (const [id, mode, ext, type] of [
+    ...(view === "scene" ? [["outScene", "single", ".scene.html", "text/html"]] : []),
     ["outGame", "story", ".html", "text/html"],
     ["outHtml", "scenes", ".minigame.html", "text/html"],
     ["outJson", "json", ".json", "application/json"],
@@ -1495,11 +1509,11 @@ function exportDialog() {
       try {
         const parts = mode === "json" ? jsonParts(project) : toPlayer(mode);
         const size = parts.reduce((n, p) => n + p.length, 0);
-        download(parts, project.name + ext, type);
+        download(parts, (mode === "single" ? scene().name : project.name) + ext, type);
         $("dialog").close();
-        // A browser opens a game file only when its data fits in one string.
+
         if (mode !== "json" && size > 450e6)
-          tell("Đã xuất " + Math.round(size / 1e6) + " MB. Game HTML trên ~450 MB có thể không mở được trong trình duyệt: hãy giảm dung lượng model (ít blend shape, texture nhỏ hơn) trước khi phát hành.");
+          tell("Đã xuất " + Math.round(size / 1e6) + " MB. Bản này cần nhiều bộ nhớ. Hãy thử trên thiết bị đích trước khi phát hành.");
         else tell("Đã xuất " + Math.round(size / 1e6) + " MB.");
       } catch (e) {
         error(e);
@@ -2172,8 +2186,16 @@ function fillPoseSection() {
   const label = (name) => rig.handles.find((h) => h.name === name)?.label || name;
   const where = (p) =>
     p.attach
-      ? "bám " + (scene().objects.find((v) => v.id === p.attach.object)?.name || "đối tượng")
+      ? (p.paired ? "nắm tay " : "bám ") + (scene().objects.find((v) => v.id === p.attach.object)?.name || "đối tượng")
       : "cố định";
+  const partners = contactPartners(item, world.items);
+  const contactTools = partners.length && !o.locked
+    ? '<div class="contactTools"><label for="contactActor">Tương tác với</label><select id="contactActor">' +
+      partners.map(peer => '<option value="' + esc(peer.o.id) + '">' + esc(peer.o.name) + '</option>').join("") +
+      '</select><label><input type="checkbox" id="contactAlign" checked> Tự đưa nhân vật đang chọn lại gần</label>' +
+      '<div class="row"><button type="button" class="outline" data-contact="hands">Nắm tay</button>' +
+      '<button type="button" class="outline" data-contact="shoulder">Đặt tay lên vai</button></div></div>'
+    : "";
   const joints = o.modelPose?.joints?.length || 0;
   host.innerHTML =
     "<h3>" +
@@ -2185,6 +2207,7 @@ function fillPoseSection() {
     '">' +
     (mode === "pose" ? "Đang bật công cụ Tạo dáng (T)" : "Bật công cụ Tạo dáng (T)") +
     '</button><p class="meta">Kéo chấm <b class="dotIk">xanh</b> (bàn tay, bàn chân) tới vị trí đặt; thả lên vai, bàn hay sàn để chi bám vào đó cả khi animation đang chạy. Chấm trắng xoay đoạn xương. Giữ Ctrl/⌘ khi kéo để chỉnh khớp vĩnh viễn trên nền animation. Nhấp đúp chấm cam để bỏ ghim.</p>' +
+    contactTools +
     (pins.length
       ? '<div class="pinList">' +
         pins
@@ -2230,9 +2253,10 @@ async function editAsset(a) {
     error(e);
   }
 }
-async function applyAssetEdit(a, { data, clips, rigMap, renames, asNew, linearSkin, softBody }) {
+async function applyAssetEdit(a, { data, clips, rigMap, renames, asNew, linearSkin, softBody, poseLibrary }) {
   if (asNew) {
     const n = { id: uid(), name: a.name + " · đã chỉnh", kind: "glb", data, clips };
+    if (poseLibrary) n.poseLibrary = poseLibrary;
     if (rigMap) n.rigMap = rigMap;
     if (linearSkin) n.linearSkin = true;
     if (softBody) n.softBody = softBody;
@@ -2244,6 +2268,8 @@ async function applyAssetEdit(a, { data, clips, rigMap, renames, asNew, linearSk
     return;
   }
   const next = { ...a, data, clips };
+  if (poseLibrary) next.poseLibrary = poseLibrary;
+  else delete next.poseLibrary;
   if (rigMap) next.rigMap = rigMap;
   else delete next.rigMap;
   if (linearSkin) next.linearSkin = true;
@@ -2284,6 +2310,20 @@ function fixClipRefs(id, renames, clips) {
       if (k !== "assets" && k !== "media" && v && typeof v === "object") visit(v);
   };
   visit(project);
+  for (const scene of project.scenes) {
+    const data = scene.interaction;
+    if (!data) continue;
+    for (const row of [...(data.zones || []), ...(data.rounds || [])]) {
+      const actor = scene.objects.find(o => o.id === (row.actorId || data.actorId));
+      if (actor?.asset === id && row.clip) row.clip = fix(row.clip);
+    }
+    for (const actor of scene.objects) {
+      if (actor.asset !== id || !actor.faceClip) continue;
+      const name = renames[actor.faceClip] ?? actor.faceClip;
+      if (clips.includes(name)) actor.faceClip = name;
+      else delete actor.faceClip;
+    }
+  }
 }
 // Detect a humanoid skeleton on import so the asset shows up as an
 // animation source and the pose tool knows its limbs.
@@ -2370,7 +2410,7 @@ $("inspector").onchange = (e) => {
     o = object(),
     s = scene(),
     id = t.id;
-  if (tab === "director") return;
+  if (tab === "director" || t.closest(".contactTools")) return;
   if (t.dataset.v && o) {
     const [k, i] = t.dataset.v;
     let n = t.valueAsNumber;
@@ -2429,6 +2469,19 @@ $("inspector").onclick = (e) => {
     if (!pins.length) delete object().ikPins;
     save();
     return fillPoseSection();
+  }
+  if (b.dataset.contact) {
+    const item = world.items.get(selected);
+    const other = world.items.get($("contactActor").value);
+    try {
+      const reached = connectCharacters(item, other, b.dataset.contact, $("contactAlign").checked);
+      world.update(selected);
+      edits();
+      fillPoseSection();
+      save();
+      if (!reached) tell("Ngoài tầm tay. Đưa nhân vật lại gần hoặc bật tự căn khoảng cách.");
+    } catch (cause) { error(cause); }
+    return;
   }
   if (b.id === "clearPins") {
     delete object().ikPins;
@@ -2497,6 +2550,11 @@ $("inspector").onclick = (e) => {
       ];
       for (const owner of owners)
         if (owner.cameraFx?.targetId === selected) delete owner.cameraFx;
+      for (const actor of scene().objects) {
+        if (!actor.ikPins) continue;
+        actor.ikPins = actor.ikPins.filter(pin => pin.attach?.object !== selected);
+        if (!actor.ikPins.length) delete actor.ikPins;
+      }
       scene().objects = scene().objects.filter((o) => o.id !== selected);
       go(index);
       save();
@@ -2823,14 +2881,17 @@ $("addScene").onclick = () =>
       save();
     },
   });
-function insertScene(s) {
+function insertScene(s, location) {
   project.scenes.splice(index + 1, 0, s);
   library();
-  go(index + 1);
+  go(index + 1, location);
   save();
 }
-$("dupe").onclick = () =>
-  insertScene(duplicate(scene(), scene().name + " · bản sao"));
+$("dupe").onclick = () => {
+  const copy = duplicate(scene(), scene().name + " · bản sao");
+  const row = scene().objects.findIndex(o => o.id === selected);
+  insertScene(copy, { ...editLocation(), selected: copy.objects[row]?.id, layer: null });
+};
 $("rooms").onclick = () => {
   const cats = [...new Set(roomCatalog.map((r) => r.category))];
   modal(
@@ -2994,6 +3055,7 @@ $("tools").onclick = (e) => {
   if (b?.id === "focus") world?.focus();
 };
 document.onkeydown = (e) => {
+  if (document.querySelector("dialog.assetEditor[open]")) return;
   // Esc leaves a scene test run started from the Game scene editor.
   if (
     e.key === "Escape" &&
@@ -3202,7 +3264,7 @@ function hud() {
     let ret = returnTo;
     const first = project.scenes.findIndex((s) => s.id === sceneEntry.first);
     const last = project.scenes.findIndex((s) => s.id === sceneEntry.last);
-    if (runtimeMode === "scene-preview" || runtimeMode === "scenes")
+    if (runtimeMode !== "story")
       sceneFacts = { affection: {}, quests: [] };
     start(first, last);
     returnTo = ret;
@@ -3217,10 +3279,10 @@ function toggleRest() {
   updateHud();
 }
 function currentEncounter() {
-  return project.summer?.encounters?.find((e) => e.sceneId === scene().id);
+  return (project.summer?.encounters || project.sceneEncounters)?.find(e => e.sceneId === scene().id);
 }
 function drawEncounter(panel, encounter) {
-  const speaker = project.summer.people.find((p) => p.id === encounter.speaker);
+  const speaker = (project.summer?.people || project.scenePeople || []).find(p => p.id === encounter.speaker);
   const intro = document.createElement("p"),
     line = document.createElement("strong"),
     choices = document.createElement("div");
@@ -3426,7 +3488,8 @@ let hudTime = 0;
 function frame(now) {
   const elapsed = Math.max(0, (now - last) / 1000);
   last = now;
-  if (shell.isOpen || ($("dialog").open && sourceProject)) {
+  if (shell.isOpen || ($("dialog").open && sourceProject) ||
+      document.querySelector("dialog.assetEditor[open], dialog.part-editor-modal[open]")) {
     audio.clear();
     requestAnimationFrame(frame);
     return;
@@ -3546,7 +3609,7 @@ async function init() {
   } else {
     document.body.classList.add("embedded");
     novel.reset();
-    openRun(boot.mode === "story" ? "story" : "scenes");
+    openRun(["story", "single"].includes(boot.mode) ? boot.mode : "scenes");
   }
   requestAnimationFrame(frame);
 }

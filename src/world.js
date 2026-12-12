@@ -1,3 +1,4 @@
+import { solveHandContacts } from "./contacts.js";
 import { evaluateModelPose, sampleModelPose } from "./model-pose.js";
 import { artSrc } from "./story-art.js";
 import { roomKinds, buildFurniture } from "./interiors.js";
@@ -169,7 +170,24 @@ export class World {
     this.epoch = 0;
     this.renderer = new T.WebGLRenderer({ antialias: true, alpha: true });
     const r = this.renderer;
-    r.setPixelRatio(Math.min(devicePixelRatio, 1.75));
+    const fullResolution = Math.min(devicePixelRatio, 1.75);
+    r.setPixelRatio(fullResolution);
+    // Reduce fill cost only while dragging the viewport on a HiDPI display.
+    // Leave static previews, screenshots and exported playback at full size.
+    if (fullResolution > 1) {
+      let timer;
+      const restore = () => {
+        clearTimeout(timer);
+        timer = setTimeout(() => {
+          if (r.getPixelRatio() !== fullResolution) r.setPixelRatio(fullResolution);
+        }, 180);
+      };
+      r.domElement.addEventListener("pointermove", event => {
+        if (this.playMode || !event.buttons) return;
+        if (r.getPixelRatio() > 1) r.setPixelRatio(1);
+        restore();
+      }, {capture:true});
+    }
     r.shadowMap.enabled = true;
     r.shadowMap.type = T.PCFSoftShadowMap;
     r.setClearColor(0, 0);
@@ -409,6 +427,7 @@ export class World {
     for (const item of this.items.values()) {
       item.mirror?.dispose();
       item.mirror?.geometry.dispose();
+      if (item.kind === "glb") item.model.traverse(n => n.skeleton?.dispose());
       item.mixer?.stopAllAction();
       if (item.mixer) item.mixer.uncacheRoot(item.model);
       if (item.kind === "vn-art") {
@@ -591,6 +610,7 @@ export class World {
     // another character's moving shoulder.
     for (const item of this.items.values())
       if (item.o.ikPins?.length && item.o.visible) solvePins(item, this.items);
+    solveHandContacts(this.items);
     this.drawPoseHandles();
     this.renderer.render(this.scene, this.cam);
   }
@@ -651,6 +671,7 @@ export class World {
         e.preventDefault();
         this.orbit.enabled = false;
         canvas.setPointerCapture(e.pointerId);
+        pendingMove = null;
         const start = hit.handle.bone.getWorldPosition(new T.Vector3());
         const normal = this.cam.getWorldDirection(new T.Vector3());
         drag = {
@@ -671,7 +692,10 @@ export class World {
       },
       true,
     );
-    canvas.addEventListener("pointermove", (e) => {
+    // High-rate devices can send many pointer samples between renders.
+    // Raycast the dense animated meshes once per frame and flush on release.
+    let pendingMove, frameId;
+    const applyMove = (e) => {
       if (!drag || drag.id !== e.pointerId) {
         if (this.mode === "pose" && !this.playMode && !drag) {
           const h = handleAt(e);
@@ -713,6 +737,7 @@ export class World {
         }
         pin.target = target.toArray().map((n) => +n.toFixed(4));
         delete pin.off;
+        delete pin.paired;
         if (attach) pin.attach = attach;
         else delete pin.attach;
         drag.attach = attach;
@@ -725,9 +750,31 @@ export class World {
               ? " · bám vào " + (this.items.get(attach.object)?.o.name || "đối tượng")
               : " · điểm cố định trong phòng"),
       );
+    };
+    const flushMove = () => {
+      frameId = 0;
+      const e = pendingMove;
+      pendingMove = null;
+      if (e && this.mode === "pose" && !this.playMode) applyMove(e);
+    };
+    canvas.addEventListener("pointermove", e => {
+      if (this.mode !== "pose" || this.playMode || (drag && e.pointerId !== drag.id)) return;
+      pendingMove = e;
+      if (!frameId) frameId = requestAnimationFrame(flushMove);
     });
     const end = (e) => {
       if (!drag || drag.id !== e.pointerId) return;
+      if (frameId) cancelAnimationFrame(frameId);
+      if (e.type === "pointercancel") pendingMove = null;
+      flushMove();
+      if (e.type === "pointercancel") {
+        const [pins, pose] = JSON.parse(drag.before);
+        if (pins) drag.item.o.ikPins = pins;
+        else delete drag.item.o.ikPins;
+        if (pose) drag.item.o.modelPose = pose;
+        else delete drag.item.o.modelPose;
+        drag.moved = false;
+      }
       const changed =
         drag.moved &&
         JSON.stringify([drag.item.o.ikPins, drag.item.o.modelPose]) !== drag.before;
@@ -762,6 +809,7 @@ export class World {
     const group = this.poseGroup;
     if (!rig) {
       if (group.children.length) group.clear();
+      group.userData.rig = null;
       this.poseLine.visible = false;
       return;
     }
@@ -797,8 +845,20 @@ export class World {
       }
     }
     this.poseLine.visible = lines.length > 0;
-    if (lines.length)
-      this.poseLine.geometry.setAttribute("position", new T.Float32BufferAttribute(lines, 3));
+    if (lines.length) {
+      const geometry = this.poseLine.geometry;
+      let buffer = geometry.getAttribute("position");
+      if (!buffer || buffer.array.length < lines.length) {
+        geometry.dispose();
+        buffer = new T.Float32BufferAttribute(new Float32Array(Math.max(384, lines.length)), 3);
+        buffer.setUsage(T.DynamicDrawUsage);
+        geometry.setAttribute("position", buffer);
+        this.poseLine.frustumCulled = false;
+      }
+      buffer.array.set(lines);
+      buffer.needsUpdate = true;
+      geometry.setDrawRange(0, lines.length / 3);
+    }
   }
   focus() {
     if (this.playMode || this.fixed) return;

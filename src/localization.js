@@ -372,7 +372,10 @@ export function setProjectTranslation(project, fieldKey, locale, text) {
 }
 
 export function localizeProject(project, locale) {
-  const localized = structuredClone(project);
+  // Asset and media payloads are language-independent. Avoid copying large
+  // GLB buffers on every live edit and language change.
+  const { assets, media, ...content } = project;
+  const localized = { ...structuredClone(content), assets, media };
   const target = normalizeLocale(locale);
   const source = normalizeLocale(project.localization?.sourceLanguage, "vi");
   projectText(localized, ({ owner, prop, key }) => {

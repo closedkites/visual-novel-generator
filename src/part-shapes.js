@@ -4,7 +4,7 @@ import {
   evaluateModelPose, modelPoseFor, pickPoseJoint, poseJointPosition, poseJoints,
   regionPoseTransform, setModelPoseDraft, setSkinBounds,
 } from "./model-pose.js";
-import { partRegionBox, partRegionWeight } from "./part-region-weight.js";
+import { partRegionBox, partRegionWeight, boneInfluence, pickedBone } from "./part-region-weight.js";
 import { readPartShape } from "./part-shape-data.js";
 export { PART_SHAPE_DEFAULTS, validatePartShapes } from "./part-shape-data.js";
 
@@ -63,7 +63,7 @@ function createDeformer(source, operation) {
     const point = new Vector3();
     for (let i = 0; i < positions.count; i++) {
       point.fromBufferAttribute(positions, i);
-      if (box.containsPoint(point)) bounds.expandByPoint(point);
+      if (box.containsPoint(point) && boneInfluence(source, region.bone, i) > 0.01) bounds.expandByPoint(point);
     }
   } else bounds.setFromBufferAttribute(positions);
   if (bounds.isEmpty()) return null;
@@ -77,9 +77,9 @@ function createDeformer(source, operation) {
   const along = (point) => (point.getComponent(axis) - anchor) * direction / run;
   const alignment = straighten ? centerline(positions, axis, along, box) : null;
   const sampleStep = Math.max(boundsEpsilon, Math.max(size.x, size.y, size.z) * 0.00005);
-  const weight = (rest) => partRegionWeight(rest, box, region?.falloff, region?.size);
-  const deform = (point, rest, target) => {
-    const influence = weight(rest);
+  const weight = (rest, index) => boneInfluence(source, region?.bone, index) * partRegionWeight(rest, box, region?.falloff, region?.size);
+  const deform = (point, rest, target, index) => {
+    const influence = weight(rest, index);
     target.copy(point);
     if (!influence) return target;
     if (alignment) target.addScaledVector(alignment(point), -straighten);
@@ -108,12 +108,12 @@ function deformationBasis(deformer) {
   const partials = [new Vector3(), new Vector3(), new Vector3()];
   const basis = new Matrix3();
   const normal = new Matrix3();
-  return (point, rest, destination) => {
+  return (point, rest, destination, vertex) => {
     const step = deformer.sampleStep;
     for (let index = 0; index < 3; index++) {
       pointSample.copy(point).setComponent(index, point.getComponent(index) + step);
       restSample.copy(rest).setComponent(index, rest.getComponent(index) + step);
-      deformer.deform(pointSample, restSample, partials[index]).sub(destination);
+      deformer.deform(pointSample, restSample, partials[index], vertex).sub(destination);
     }
     const [x, y, z] = partials;
     basis.set(x.x, y.x, z.x, x.y, y.y, z.y, x.z, y.z, z.z).multiplyScalar(1 / step);
@@ -169,14 +169,14 @@ function deformGeometry(source, transform, maskPositions = source.getAttribute("
 
   for (let i = 0; i < originalPosition.count; i++) {
     maskRest.fromBufferAttribute(maskPositions, i);
-    const inRegion = transform.weight(maskRest) > 0;
+    const inRegion = transform.weight(maskRest, i) > 0;
     if (existing && !inRegion && !playback.changed[i]) continue;
     if (playback) playback.changed[i] = Number(inRegion);
     rest.fromBufferAttribute(originalPosition, i);
-    if (inRegion) transform.deform(rest, maskRest, target);
+    if (inRegion) transform.deform(rest, maskRest, target, i);
     else target.copy(rest);
     writeVector(newPosition, i, target);
-    const frame = inRegion && (originalNormal || tangent) ? getBasis(rest, maskRest, target) : null;
+    const frame = inRegion && (originalNormal || tangent) ? getBasis(rest, maskRest, target, i) : null;
     if (originalNormal) {
       normal.fromBufferAttribute(originalNormal, i);
       baseNormal.copy(normal);
@@ -192,7 +192,7 @@ function deformGeometry(source, transform, maskPositions = source.getAttribute("
       morphPoint.fromBufferAttribute(morphPositions[n], i);
       if (inRegion) {
         if (relative) morphPoint.add(rest);
-        transform.deform(morphPoint, maskRest, morphDestination);
+        transform.deform(morphPoint, maskRest, morphDestination, i);
         if (relative) morphDestination.sub(target);
         writeVector(newMorphPositions[n], i, morphDestination);
       } else writeVector(newMorphPositions[n], i, morphPoint);
@@ -205,8 +205,8 @@ function deformGeometry(source, transform, maskPositions = source.getAttribute("
           morphPoint.fromBufferAttribute(morphPositions[n], i);
           if (relative) morphPoint.add(rest);
         }
-        transform.deform(morphPoint, maskRest, morphDestination);
-        const changed = getBasis(morphPoint, maskRest, morphDestination);
+        transform.deform(morphPoint, maskRest, morphDestination, i);
+        const changed = getBasis(morphPoint, maskRest, morphDestination, i);
         if (relative && originalNormal) value.add(normal);
         value.applyMatrix3(changed.normal).normalize();
         if (relative && originalNormal) value.sub(baseNormal);
@@ -258,7 +258,8 @@ function itemFor(world, instanceId) {
 }
 
 function clearGeometry(owned) {
-  if (owned.mesh.geometry === owned.edited) owned.mesh.geometry = owned.original;
+  if (owned.mesh.geometry === owned.edited || owned.mesh.geometry.userData.softSource === owned.edited)
+    owned.mesh.geometry = owned.original;
   setSkinBounds(owned.mesh, "geometry", false);
   if (owned.savedCulling !== undefined) owned.mesh.frustumCulled = owned.savedCulling;
   owned.baseShape?.dispose();
@@ -313,7 +314,7 @@ function updatePartShapes(world, instanceId) {
     const key = JSON.stringify([animated, recipe]);
     if (existing?.key === key) continue;
     const mesh = record.parts.get(path);
-    const original = existing?.original || mesh.geometry;
+    const original = existing?.original || mesh.geometry.userData.softSource || mesh.geometry;
     const transform = recipe.regions.length ? regionPoseTransform(recipe.regions) : null;
     const operationKey = JSON.stringify(recipe.operation);
     const positions = original.getAttribute("position");
@@ -428,7 +429,7 @@ function pickPart(clientX, clientY, instanceId) {
       coordinates.addScaledVector(vertex.fromBufferAttribute(source, hit.face[key]), hit.barycoord.getComponent(index));
     }
   }
-  return { ...metadata, point: coordinates.toArray() };
+  return { ...metadata, point: coordinates.toArray(), joint: pickedBone(hit.object, hit.face, hit.barycoord) };
 }
 
 function disposePartShapes() {

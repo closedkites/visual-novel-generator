@@ -31,15 +31,16 @@ export function setBindPose(root) {
   root.traverse((n) => {
     if (!n.isSkinnedMesh || !n.skeleton) return;
     n.skeleton.bones.forEach((b, i) => {
-      if (b && !world.has(b)) world.set(b, n.bindMatrix.clone().multiply(n.skeleton.boneInverses[i].clone().invert()));
+      if (b && !world.has(b) && n.skeleton.boneInverses[i]) world.set(b, n.skeleton.boneInverses[i].clone().invert());
     });
   });
   const m = new Matrix4();
   for (const b of [...world.keys()].sort((a, c) => depth(a) - depth(c))) {
-    b.parent.updateWorldMatrix(true, false);
-    m.copy(b.parent.matrixWorld).invert().multiply(world.get(b));
+    b.parent?.updateWorldMatrix(true, false);
+    m.copy(world.get(b));
+    if (b.parent) m.premultiply(b.parent.matrixWorld.clone().invert());
     m.decompose(b.position, b.quaternion, b.scale);
-    b.updateMatrixWorld(true);
+    b.updateMatrix();
   }
   root.updateMatrixWorld(true);
 }
@@ -64,7 +65,7 @@ function bodyScore(mesh, core) {
 }
 
 // Source surface samples in the source root's space, in bind pose.
-function sourceSamples(meshes, rootInverse) {
+function sourceSamples(meshes, rootInverse, boneIndices) {
   let n = 0;
   for (const m of meshes) n += m.geometry.attributes.position.count;
   const P = new Float32Array(n * 3),
@@ -93,7 +94,7 @@ function sourceSamples(meshes, rootInverse) {
       }
       for (let k = 0; k < 4; k++) {
         // Bone ids are global across meshes: bone index lookup happens later.
-        J[o * 4 + k] = bones[si.getComponent(i, k)]?.userData.__rtIndex ?? 0;
+        J[o * 4 + k] = boneIndices.get(bones[si.getComponent(i, k)]) ?? 0;
         W[o * 4 + k] = sw.getComponent(i, k);
       }
     }
@@ -122,14 +123,13 @@ export function transferRig(parts, source, { neighbours = 6, meshes = null } = {
   const used = new Set();
   for (const m of skinned) for (const b of m.skeleton.bones) if (b) for (let p = b; p?.isBone; p = p.parent) used.add(p);
   const order = [...used].sort((a, b) => depth(a) - depth(b));
-  order.forEach((b, i) => (b.userData.__rtIndex = i));
+  const boneIndices = new Map(order.map((b, i) => [b, i]));
 
   const map = { ...autoMapBones(rigBones(sRoot)), ...(source.map || {}) };
   const core = new Set(order.filter((b) => Object.values(map).includes(b.name)));
   const chosen = skinned.filter((m) => (meshes ? meshes.includes(m.name) : bodyScore(m, core) >= 0.5));
   if (!chosen.length) throw Error("Không tìm thấy mesh thân người trong asset nguồn để lấy trọng số da.");
-  const S = sourceSamples(chosen, rootInverse);
-  for (const b of order) delete b.userData.__rtIndex;
+  const S = sourceSamples(chosen, rootInverse, boneIndices);
 
   // Fit the source into the target's bounding box: same height, same feet
   // and the same centre on the ground.
@@ -157,8 +157,8 @@ export function transferRig(parts, source, { neighbours = 6, meshes = null } = {
 
   // Uniform grid over the source samples (counting sort into cells).
   const cell = tH / 90;
-  const gmin = boundsOf(S.P, S.count).min;
-  const gmax = boundsOf(S.P, S.count).max;
+  const alignedBounds = boundsOf(S.P, S.count);
+  const { min: gmin, max: gmax } = alignedBounds;
   const nx = Math.max(1, Math.ceil((gmax.x - gmin.x) / cell) + 1),
     ny = Math.max(1, Math.ceil((gmax.y - gmin.y) / cell) + 1),
     nz = Math.max(1, Math.ceil((gmax.z - gmin.z) / cell) + 1);
@@ -196,7 +196,8 @@ export function transferRig(parts, source, { neighbours = 6, meshes = null } = {
       if (!holder) {
         holder = new Group();
         holder.name = b.parent?.name && b.parent !== sRoot ? b.parent.name : "Armature";
-        const m = align.clone().multiply(rootInverse.clone().multiply(b.parent.matrixWorld));
+        const m = align.clone().multiply(rootInverse);
+        if (b.parent) m.multiply(b.parent.matrixWorld);
         m.decompose(holder.position, holder.quaternion, holder.scale);
         holders.set(b.parent, holder);
         root.add(holder);
@@ -211,62 +212,62 @@ export function transferRig(parts, source, { neighbours = 6, meshes = null } = {
   // Weights: blend the weights of the nearest source samples that face the
   // same way, so the inside of an arm does not take the torso's weights.
   let far = 0;
-  const K = neighbours;
-  const bestD = new Float64Array(K),
-    bestI = new Int32Array(K);
+  const K = Math.max(1, Math.min(32, Math.round(neighbours) || 6, S.count));
+  const bestD = new Float64Array(K);
+  const bestI = new Int32Array(K);
   const vertexWeights = (x, y, z, nx_, ny_, nz_, acc) => {
     acc.clear();
-    const cx = Math.floor((x - gmin.x) / cell),
-      cy = Math.floor((y - gmin.y) / cell),
-      cz = Math.floor((z - gmin.z) / cell);
+    // Clamp to the source grid so even a mesh extremity outside its bounds
+    // still searches live cells and can use the nearest available surface.
+    const cx = Math.max(0, Math.min(nx - 1, Math.floor((x - gmin.x) / cell)));
+    const cy = Math.max(0, Math.min(ny - 1, Math.floor((y - gmin.y) / cell)));
+    const cz = Math.max(0, Math.min(nz - 1, Math.floor((z - gmin.z) / cell)));
     let n = 0;
     bestD.fill(Infinity);
     const penalty = cell * cell * 9;
-    for (let r = 1; r <= 8; r++) {
-      // Scan only the shell added at this radius.
+    const consider = (i) => {
+      const ex = S.P[i * 3] - x, ey = S.P[i * 3 + 1] - y, ez = S.P[i * 3 + 2] - z;
+      let d2 = ex * ex + ey * ey + ez * ez;
+      if (S.hasNormals && d2 > cell * cell * 1e-8) {
+        const dot = S.N[i * 3] * nx_ + S.N[i * 3 + 1] * ny_ + S.N[i * 3 + 2] * nz_;
+        if (dot < 0.2) d2 += penalty * Math.min(1, (0.2 - dot) ** 2);
+      }
+      if (d2 >= bestD[K - 1]) return;
+      let j = K - 1;
+      while (j > 0 && bestD[j - 1] > d2) {
+        bestD[j] = bestD[j - 1];
+        bestI[j] = bestI[j - 1];
+        j--;
+      }
+      bestD[j] = d2;
+      bestI[j] = i;
+      if (n < K) n++;
+    };
+    const scanCell = (ix, iy, iz) => {
+      if (ix < 0 || ix >= nx || iy < 0 || iy >= ny || iz < 0 || iz >= nz) return;
+      const c = ix + nx * (iy + ny * iz);
+      for (let e = cellStart[c]; e < cellStart[c + 1]; e++) consider(cellItems[e]);
+    };
+    scanCell(cx, cy, cz);
+    for (let r = 1; r <= 8 && !(n >= K && bestD[K - 1] <= ((r - 1) * cell) ** 2); r++) {
       for (let dz = -r; dz <= r; dz++) {
-        const z0 = cz + dz;
-        if (z0 < 0 || z0 >= nz) continue;
         for (let dy = -r; dy <= r; dy++) {
-          const y0 = cy + dy;
-          if (y0 < 0 || y0 >= ny) continue;
-          const shell = Math.abs(dz) === r || Math.abs(dy) === r;
-          for (let dx = -r; dx <= r; dx += shell ? 1 : 2 * r) {
-            const x0 = cx + dx;
-            if (x0 < 0 || x0 >= nx) continue;
-            const c = x0 + nx * (y0 + ny * z0);
-            for (let e = cellStart[c]; e < cellStart[c + 1]; e++) {
-              const i = cellItems[e];
-              const ex = S.P[i * 3] - x,
-                ey = S.P[i * 3 + 1] - y,
-                ez = S.P[i * 3 + 2] - z;
-              let d2 = ex * ex + ey * ey + ez * ez;
-              if (S.hasNormals && S.N[i * 3] * nx_ + S.N[i * 3 + 1] * ny_ + S.N[i * 3 + 2] * nz_ < 0.2) d2 += penalty;
-              if (d2 >= bestD[K - 1]) continue;
-              let j = K - 1;
-              while (j > 0 && bestD[j - 1] > d2) {
-                bestD[j] = bestD[j - 1];
-                bestI[j] = bestI[j - 1];
-                j--;
-              }
-              bestD[j] = d2;
-              bestI[j] = i;
-              if (n < K) n++;
-            }
-          }
+          const step = Math.abs(dz) === r || Math.abs(dy) === r ? 1 : 2 * r;
+          for (let dx = -r; dx <= r; dx += step) scanCell(cx + dx, cy + dy, cz + dz);
         }
       }
-      // Anything outside the scanned cube is at least r cells away.
-      if (n >= K && bestD[K - 1] <= (r * cell) ** 2) break;
     }
     if (!n) {
-      far++;
-      return;
+      // This is uncommon for silhouettes of similar characters. A distant
+      // accessory still attaches to a nearby influence instead of the root.
+      for (let i = 0; i < S.count; i++) consider(i);
     }
     if (Math.sqrt(bestD[0]) > tH * 0.05) far++;
+    const exact = bestD[0] <= cell * cell * 1e-8;
     for (let q = 0; q < n; q++) {
+      if (exact && bestD[q] > cell * cell * 1e-8) break;
       const i = bestI[q];
-      const f = 1 / (Math.sqrt(bestD[q]) + cell * 0.25) ** 2;
+      const f = exact ? 1 : 1 / (Math.sqrt(bestD[q]) + cell * 0.18) ** 2;
       for (let k = 0; k < 4; k++) {
         const w = S.W[i * 4 + k];
         if (w > 0) acc.set(S.J[i * 4 + k], (acc.get(S.J[i * 4 + k]) || 0) + w * f);
@@ -275,6 +276,8 @@ export function transferRig(parts, source, { neighbours = 6, meshes = null } = {
   };
 
   const acc = new Map();
+  const seams = new Map();
+  const seamStep = tH * 1e-6;
   let total = 0;
   for (const part of parts) {
     const g = part.geometry;
@@ -284,22 +287,30 @@ export function transferRig(parts, source, { neighbours = 6, meshes = null } = {
     const si = new Uint16Array(pos.count * 4),
       sw = new Float32Array(pos.count * 4);
     for (let i = 0; i < pos.count; i++) {
-      vertexWeights(pos.getX(i), pos.getY(i), pos.getZ(i), nor.getX(i), nor.getY(i), nor.getZ(i), acc);
-      const top = [...acc].sort((a, b) => b[1] - a[1]).slice(0, 4);
-      const sum = top.reduce((s, [, w]) => s + w, 0);
-      if (!sum) {
-        sw[i * 4] = 1;
-        continue;
+      const x = pos.getX(i), y = pos.getY(i), z = pos.getZ(i);
+      const key = Math.round(x / seamStep) + "," + Math.round(y / seamStep) + "," + Math.round(z / seamStep);
+      let record = seams.get(key);
+      if (!record) {
+        const before = far;
+        vertexWeights(x, y, z, nor.getX(i), nor.getY(i), nor.getZ(i), acc);
+        const top = [...acc].sort((a, b) => b[1] - a[1]).slice(0, 4);
+        const sum = top.reduce((s, [, w]) => s + w, 0);
+        record = { top: sum ? top.map(([bone, weight]) => [bone, weight / sum]) : [[0, 1]], far: far > before };
+        seams.set(key, record);
+      } else if (record.far) {
+        far++;
       }
-      top.forEach(([b, w], k) => {
-        si[i * 4 + k] = b;
-        sw[i * 4 + k] = w / sum;
+      record.top.forEach(([bone, weight], k) => {
+        si[i * 4 + k] = bone;
+        sw[i * 4 + k] = weight;
       });
     }
     total += pos.count;
     g.setAttribute("skinIndex", new Uint16BufferAttribute(si, 4));
     g.setAttribute("skinWeight", new Float32BufferAttribute(sw, 4));
     const mesh = new SkinnedMesh(g, part.material);
+    if (part.morphTargetDictionary) mesh.morphTargetDictionary = { ...part.morphTargetDictionary };
+    if (part.morphTargetInfluences) mesh.morphTargetInfluences = part.morphTargetInfluences.slice();
     mesh.name = part.name || "Body";
     mesh.castShadow = mesh.receiveShadow = true;
     root.add(mesh);
